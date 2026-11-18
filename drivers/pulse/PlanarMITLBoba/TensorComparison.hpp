@@ -319,8 +319,15 @@ inline ExplicitSchurOptions explicitSchurOptions(const PlanarMITL::ComparisonPro
   ex.amen.scaleSites = std::getenv("PLANAR_MITL_AMEN_SCALE_SITES") != nullptr;   // S~ is Jacobi-scaled already
   // site Jacobi halves the site GMRES iterations on S~ (level 1: 177 -> 98 per sweep, same error)
   ex.amen.siteJacobi = std::getenv("PLANAR_MITL_AMEN_NO_SITE_JACOBI") == nullptr;
-  // S~ is SPD: PLANAR_MITL_AMEN_SITE_CG=1 solves the (SPD Galerkin) site systems by PCG (GMRES fallback per site)
-  ex.amen.siteCG = std::getenv("PLANAR_MITL_AMEN_SITE_CG") != nullptr;
+  // S~ is SPD, so the Galerkin site systems are SPD: they are solved by PCG (site Jacobi; GMRES fallback per site on
+  // non-positive curvature), which keeps AMEn a descent method for J = eta^2 + e_s^2 even with inexact site solves, and
+  // stops each site solve in the energy norm: once its remaining energy error estimate is <= tau x the energy decrease
+  // so far (tau = 1e-2; --localTolerance stays as a residual limit).  First substep, p = 2 production shape: 12.9 s vs
+  // GMRES 17.5 s (local 1e-2) / 31.6 s (1e-3), same sweeps and solution.  PLANAR_MITL_AMEN_SITE_GMRES=1: GMRES;
+  // PLANAR_MITL_AMEN_SITE_CG_ENERGY=tau sets tau (0: residual test only).
+  ex.amen.siteCG = std::getenv("PLANAR_MITL_AMEN_SITE_GMRES") == nullptr;
+  ex.amen.siteCGEnergyTolerance = 1e-2;
+  if (const char *e = std::getenv("PLANAR_MITL_AMEN_SITE_CG_ENERGY")) ex.amen.siteCGEnergyTolerance = std::atof(e);
   // |r~| floors near the S~ TT tolerance times a conditioning factor (level 2: ~2e-3 at sTol 1e-4), so stop on stagnation
   if (problem.amenStagnation >= 0) ex.amen.stagnationReduction = problem.amenStagnation;
   if (ex.amen.stagnationReduction < 0) ex.amen.stagnationReduction = 0.1;

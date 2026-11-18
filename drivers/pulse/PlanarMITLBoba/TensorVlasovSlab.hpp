@@ -158,6 +158,13 @@ public:
     if (_amenTolerance > 0) ex.amen.tolerance = _amenTolerance;
     if (_roundingTolerance > 0) { ex.tolerance = _roundingTolerance; ex.amen.roundingTolerance = _roundingTolerance; }
     ex.iterate = &_iterate;
+    ex.energy = &_energy;
+    // the staged stopping test (e_s <= theta eta) makes the energy report cheap: its CG stops once the bounds decide,
+    // instead of running to convergence (25 s per substep at p = 2 on the production mesh); default theta = 0.2 unless
+    // --explicitSchurTheta is set; PLANAR_MITL_TT_THETA=<value> overrides (0: off).  Up to two passes if e_s > theta eta.
+    if (const char *thetaEnv = std::getenv("PLANAR_MITL_TT_THETA")) ex.theta = std::atof(thetaEnv);
+    else if (ex.theta <= 0) ex.theta = 0.2;
+    if (ex.theta > 0 && ex.refinements <= 0) ex.refinements = 2;
     const double assembly = std::chrono::duration<double>(clock::now() - t0).count();
     auto solution = solveExplicitSchur(system, rhs, _axes, *_h, _problem.qOverM, _problem.Ex, _problem.By, ex, _norm);
     const double total = std::chrono::duration<double>(clock::now() - t0).count();
@@ -181,6 +188,10 @@ public:
   }
 
   bool solved() const { return _solved; }
+  /// the last solve's energy brackets: eta (DPG estimate) and e_s (solver error), J0 = J(0)
+  const ExplicitSchurOptions::EnergyResult &energy() const { return _energy; }
+  /// eta / sqrt(J(0)): the relative DPG residual of the last solve (an estimate of the relative discretization error)
+  double relativeEta() const { return _energy.J0 > 0 && _energy.eta >= 0 ? _energy.eta / std::sqrt(_energy.J0) : -1; }
   const BlockVector &solution() const { return _solution; }
   const TTVector &f() const { return _solution(1); }
   /// the flux_t trace block (its t mode: interior faces, then the final face t = T)
@@ -245,6 +256,7 @@ private:
   double _inflowDensity = 0;
   TTVector _initialLoad; bool _hasInitial = false;
   BlockVector _iterate, _solution; bool _solved = false;
+  ExplicitSchurOptions::EnergyResult _energy;
   double _amenTolerance = 0, _roundingTolerance = 0;
   std::vector<std::string> _names;
 };

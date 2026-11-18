@@ -31,6 +31,11 @@ struct TensorVlasovBackendState
   double lastChange = 1.0;
   // warm start a new slab's first solve from the previous slab's iterate (PLANAR_MITL_TT_NO_SLAB_WARM_START=1: cold)
   bool slabWarmStart = std::getenv("PLANAR_MITL_TT_NO_SLAB_WARM_START") == nullptr;
+  // fixedPointTheta > 0: the substep loop's tolerance becomes max(fixedPointTolerance, fixedPointTheta x eta_rel), with
+  // eta_rel = eta / sqrt(J(0)) of the substep's solve -- stop iterating once f changes by much less than the
+  // discretization error estimate.  0: the driver's --fixedPointTol only.
+  double fixedPointTheta = 0;
+  double userFixedPointTolerance = -1;   // the driver's tolerance, read on the first substep
   std::unique_ptr<TensorVlasovSlab> slab;  // the current slab
   double slabT0 = std::numeric_limits<double>::quiet_NaN();
   int slabOrdinal = -1;
@@ -210,6 +215,10 @@ makeTensorVlasovBackend(std::shared_ptr<TensorVlasovBackendState> state)
     }
     const double change = slab.solve();
     state->lastChange = change;
+    const double etaRel = slab.relativeEta();
+    if (state->userFixedPointTolerance < 0) state->userFixedPointTolerance = form.fixedPointTolerance();
+    if (state->fixedPointTheta > 0 && etaRel > 0)
+      form.setFixedPointTolerance(std::max(state->userFixedPointTolerance, state->fixedPointTheta * etaRel));
     const auto tMoments = clock::now();
     // the current sources for the Maxwell solve that follows
     const auto moments = tensorMomentsAtConfigurationCubature(slab, configurationMesh, form.useRelativisticCurrentMoments());
@@ -223,8 +232,9 @@ makeTensorVlasovBackend(std::shared_ptr<TensorVlasovBackendState> state)
     state->seconds += seconds;
     std::cout << "TT Vlasov backend: slab " << state->slabOrdinal << " substep " << substep + 1 << " field ranks "
               << slab.fieldRanks()[0] << "," << slab.fieldRanks()[1] << " |E| max " << Ex.cwiseAbs().maxCoeff() << " |B| max "
-              << By.cwiseAbs().maxCoeff() << " n_emit " << state->inflowDensity() << " rel_change " << change << " seconds "
-              << seconds << " (sampling " << sampleSeconds << (fallbackCells ? " with point fallback" : "") << ", moments "
+              << By.cwiseAbs().maxCoeff() << " n_emit " << state->inflowDensity() << " rel_change " << change << " eta_rel " << etaRel << " e_s/eta "
+              << (slab.energy().eta > 0 ? slab.energy().es / slab.energy().eta : -1.0) << " fixed_point_tol " << form.fixedPointTolerance()
+              << " seconds " << seconds << " (sampling " << sampleSeconds << (fallbackCells ? " with point fallback" : "") << ", moments "
               << momentSeconds << ")" << std::endl;
     return change;
   };

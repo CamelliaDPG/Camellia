@@ -64,6 +64,10 @@ struct ExplicitSchurOptions
   BlockVector *iterate = nullptr;
   // false: skip eps = G^{-1}(l - B x) (an element loop plus a full-vector TT-SVD); the returned block 0 is then zero
   bool computeErrorRepresentation = true;
+  // amen (out): the energy brackets of the returned solution, J = eta^2 + e_s^2 (J0 = J(0)): the DPG estimate eta and
+  // the solver error e_s (CG estimate esEst, upper estimate esHi), from the last energy report
+  struct EnergyResult { double J0 = -1, J = -1, eta = -1, es = -1, esHi = -1; };
+  EnergyResult *energy = nullptr;
   // > 0: a separate Lanczos run (from c~) for lambda_min/max at setup.  0 (default): the Ritz values come from the
   // CG runs of the e_s estimate themselves (no extra applies); the bounds decide only after energyCGMinSteps steps,
   // since early Ritz values overestimate lambda_min.  lambda_min/max are kept over all CG runs (S~ is fixed).
@@ -1487,6 +1491,7 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
       for (size_t a = 0; a < nt; ++a) { cF[a] = toFull(ct[a]); target[a] = cF[a] - Sy[a]; rn += target[a].squaredNorm(); cn += cF[a].squaredNorm(); }
       rn = std::sqrt(rn);
       const auto E = reportEnergy(it == 0 ? "solve" : "pass " + std::to_string(it), yVec(yS), yFull, cF, Sy, target);
+      if (opt.energy) *opt.energy = ExplicitSchurOptions::EnergyResult{J0, E.J, E.etaEst, E.esEst, E.esHi};
       // a posteriori: J_prev - J = e_s(prev)^2 - e_s^2 <= e_s(prev)^2 (a lower bound, sharp once e_s << e_s(prev))
       if (Jprev >= 0)
         std::cout << "explicit_S energy pass " << it << ": a posteriori e_s(previous)/sqrt(J0) >= "
