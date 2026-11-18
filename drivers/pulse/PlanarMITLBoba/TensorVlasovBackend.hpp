@@ -23,6 +23,14 @@ struct TensorVlasovBackendState
   PlanarMITL::ComparisonProblem problem;   // TT settings; c, qOverM, inflow shape set by the driver
   std::function<double()> inflowDensity;   // the cathode Maxwellian's density for the current substep
   double fieldTolerance = 1e-10;           // relative SVD tolerance of the sampled (x, t) fields
+  // inexact fixed point: each substep's AMEn and rounding tolerances are inexactFactor x the previous substep's relative
+  // change in f, clamped to [the problem's tolerances, looseTolerance]; the first substep of a slab uses looseTolerance.
+  // PLANAR_MITL_TT_EXACT_FIXED_POINT=1: the problem's tolerances on every substep.
+  bool inexact = std::getenv("PLANAR_MITL_TT_EXACT_FIXED_POINT") == nullptr;
+  double inexactFactor = 0.1, looseTolerance = 1e-2;
+  double lastChange = 1.0;
+  // warm start a new slab's first solve from the previous slab's iterate (PLANAR_MITL_TT_NO_SLAB_WARM_START=1: cold)
+  bool slabWarmStart = std::getenv("PLANAR_MITL_TT_NO_SLAB_WARM_START") == nullptr;
   std::unique_ptr<TensorVlasovSlab> slab;  // the current slab
   double slabT0 = std::numeric_limits<double>::quiet_NaN();
   int slabOrdinal = -1;
@@ -116,7 +124,12 @@ makeTensorVlasovBackend(std::shared_ptr<TensorVlasovBackendState> state)
         throw std::runtime_error("TT Vlasov backend: the phase-space mesh is not the tensor product of its axes ("
                                  + std::to_string(form.vlasovMesh()->numActiveElements()) + " cells, product " + std::to_string(cells) + ")");
       auto next = std::make_unique<TensorVlasovSlab>(state->problem, vertices);
-      if (state->slab && state->slab->solved()) next->setInitialTrace(*state->slab);
+      if (state->slab && state->slab->solved())
+      {
+        next->setInitialTrace(*state->slab);
+        if (state->slabWarmStart) next->warmStartFrom(*state->slab);
+      }
+      state->lastChange = 1.0;
       state->slab = std::move(next);
       state->slabT0 = form.t0();
       ++state->slabOrdinal;
@@ -125,21 +138,79 @@ makeTensorVlasovBackend(std::shared_ptr<TensorVlasovBackendState> state)
                 << vertices[3].size() - 1 << " cells" << std::endl;
     }
     TensorVlasovSlab &slab = *state->slab;
-    // fields at the slab's (x, t) quadrature grid
+    // fields at the slab's (x, t) quadrature grid, evaluated cell by cell: the TT x and t cells are the configuration
+    // cells, so each config cell's points are a tensor grid of the TT points strictly inside it
+    using clock = std::chrono::steady_clock;
+    auto since = [](clock::time_point t) { return std::chrono::duration<double>(clock::now() - t).count(); };
+    const auto tSample = clock::now();
     auto solution = form.configurationSpaceSolution();
     FunctionPtr E = Function::solution(maxwell->E_fieldVar(0), solution);
     FunctionPtr B = Function::solution(maxwell->B_fieldVar(1), solution);
     const auto &xp = slab.xPoints(), &tp = slab.tPoints();
-    Eigen::MatrixXd Ex(xp.size(), tp.size()), By(xp.size(), tp.size());
-    for (Eigen::Index j = 0; j < tp.size(); ++j)
-      for (Eigen::Index i = 0; i < xp.size(); ++i)
+    Eigen::MatrixXd Ex = Eigen::MatrixXd::Constant(xp.size(), tp.size(), std::nan("")), By = Ex;
+    int fallbackCells = 0;
+    for (auto cellID : configurationMesh->cellIDsInPartition())
+    {
+      const auto nodes = configurationMesh->physicalCellNodesForCell(cellID);
+      double x0 = nodes(0, 0, 0), x1 = x0, t0 = nodes(0, 0, 1), t1 = t0;
+      for (int n = 1; n < nodes.dimension(1); ++n)
       {
-        Ex(i, j) = E->evaluate(configurationMesh, xp(i), tp(j));
-        By(i, j) = B->evaluate(configurationMesh, xp(i), tp(j));
+        x0 = std::min(x0, nodes(0, n, 0)); x1 = std::max(x1, nodes(0, n, 0));
+        t0 = std::min(t0, nodes(0, n, 1)); t1 = std::max(t1, nodes(0, n, 1));
       }
+      std::vector<Eigen::Index> is, js;
+      for (Eigen::Index i = 0; i < xp.size(); ++i) if (xp(i) > x0 && xp(i) < x1) is.push_back(i);
+      for (Eigen::Index j = 0; j < tp.size(); ++j) if (tp(j) > t0 && tp(j) < t1) js.push_back(j);
+      const int n = int(is.size() * js.size());
+      if (n == 0) continue;
+      Camellia::FieldContainer<double> ref(n, 2);
+      for (size_t b = 0; b < js.size(); ++b)
+        for (size_t a = 0; a < is.size(); ++a)
+        {
+          ref(int(a + is.size() * b), 0) = 2 * (xp(is[a]) - x0) / (x1 - x0) - 1;
+          ref(int(a + is.size() * b), 1) = 2 * (tp(js[b]) - t0) / (t1 - t0) - 1;
+        }
+      auto basisCache = BasisCache::basisCacheForCell(configurationMesh, cellID);
+      basisCache->setRefCellPointsFC(ref);
+      const auto &physical = basisCache->getPhysicalCubaturePointsFC();   // (1, n, 2)
+      bool mapped = true;
+      for (int k = 0; k < n && mapped; ++k)
+        mapped = std::abs(physical(0, k, 0) - xp(is[size_t(k) % is.size()])) <= 1e-12 * (1 + std::abs(x1))
+              && std::abs(physical(0, k, 1) - tp(js[size_t(k) / is.size()])) <= 1e-12 * (1 + std::abs(t1));
+      if (mapped)
+      {
+        Camellia::FieldContainer<double> ev(1, n), bv(1, n);
+        E->values(ev, basisCache); B->values(bv, basisCache);
+        for (int k = 0; k < n; ++k)
+        {
+          Ex(is[size_t(k) % is.size()], js[size_t(k) / is.size()]) = ev(0, k);
+          By(is[size_t(k) % is.size()], js[size_t(k) / is.size()]) = bv(0, k);
+        }
+      }
+      else
+      {
+        ++fallbackCells;   // the reference axes are not (x, t) on this cell: point evaluation
+        for (auto i : is) for (auto j : js)
+        {
+          Ex(i, j) = E->evaluate(configurationMesh, xp(i), tp(j));
+          By(i, j) = B->evaluate(configurationMesh, xp(i), tp(j));
+        }
+      }
+    }
+    if (!Ex.allFinite() || !By.allFinite()) throw std::runtime_error("TT Vlasov backend: a TT (x, t) point lies in no configuration cell");
+    const double sampleSeconds = since(tSample);
     slab.setFields(Ex, By, state->fieldTolerance);
     slab.setInflowDensity(state->inflowDensity());
+    if (state->inexact)
+    {
+      const double amenFinal = state->problem.tolerance, roundFinal = state->problem.chebTolerance;
+      const double target = std::min(state->looseTolerance, state->inexactFactor * state->lastChange);
+      const double scale = std::max(1.0, target / amenFinal);
+      slab.setSolveTolerances(amenFinal * scale, roundFinal * scale);
+    }
     const double change = slab.solve();
+    state->lastChange = change;
+    const auto tMoments = clock::now();
     // the current sources for the Maxwell solve that follows
     const auto moments = tensorMomentsAtConfigurationCubature(slab, configurationMesh, form.useRelativisticCurrentMoments());
     const int entries = moments.numConfigurationCells * moments.numPointsPerConfigurationCell;
@@ -147,12 +218,14 @@ makeTensorVlasovBackend(std::shared_ptr<TensorVlasovBackendState> state)
     auto data = TensorMaxwell1D2VMomentAdapter::buildRHSMomentData(moments.numConfigurationCells, moments.numPointsPerConfigurationCell,
                                                                   {form.q(0)}, maxwell->eps0(), {moments.moments}, n0Values);
     maxwell->setCurrentSources(data);
+    const double momentSeconds = since(tMoments);
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     state->seconds += seconds;
     std::cout << "TT Vlasov backend: slab " << state->slabOrdinal << " substep " << substep + 1 << " field ranks "
               << slab.fieldRanks()[0] << "," << slab.fieldRanks()[1] << " |E| max " << Ex.cwiseAbs().maxCoeff() << " |B| max "
               << By.cwiseAbs().maxCoeff() << " n_emit " << state->inflowDensity() << " rel_change " << change << " seconds "
-              << seconds << std::endl;
+              << seconds << " (sampling " << sampleSeconds << (fallbackCells ? " with point fallback" : "") << ", moments "
+              << momentSeconds << ")" << std::endl;
     return change;
   };
 }

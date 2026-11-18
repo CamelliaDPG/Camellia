@@ -487,10 +487,13 @@ inline TTMatrix separableStiffness(const std::vector<Axis> &axes, const TestNorm
 
 inline System assemble(const std::vector<Axis> &axes, const LorentzFactors &h,
                        double qOverM, double Ex, double By, const TestNormWeight &norm, double tolerance,
-                       const OutflowFaces &outflow = {})
+                       const OutflowFaces &outflow = {}, bool operators = true)
 {
+  // operators = false: the layout only (names, sizes, layouts, and the trace blocks, which are cheap); the Gram,
+  // transport and volume blocks are zero placeholders.  For solvers that form their element operators themselves
+  // (solveExplicitSchur's assemble-then-compress build).
   boba::Array<host_matrix, 4> evaluation, fieldEvaluation;
-  Sizes testSizes, fieldSizes;
+  Sizes testSizes, fieldSizes, pointSizes;
   for (size_t d = 0; d < 4; ++d)
   {
     const Eigen::VectorXd sqrtW = axes[d].weights.array().sqrt();
@@ -498,10 +501,20 @@ inline System assemble(const std::vector<Axis> &axes, const LorentzFactors &h,
     fieldEvaluation[d] = hostMatrix(sqrtW.asDiagonal() * axes[d].field);
     testSizes[d] = axes[d].test.cols();
     fieldSizes[d] = axes[d].field.cols();
+    pointSizes[d] = axes[d].points.size();
   }
+  TTMatrix transport, gram, volume;
+  auto fieldValues = boba::make_ttm_from_matrices<4, host_space, double>(fieldEvaluation);
+  if (!operators)
+  {
+    transport = zero_tt_matrix<4>(pointSizes, testSizes);
+    gram = zero_tt_matrix<4>(testSizes, testSizes);
+    volume = zero_tt_matrix<4>(testSizes, fieldSizes);
+  }
+  else
+  {
   // Graph-norm L^2 term: a weighted test mass matrix, alpha_K constant on each element (TestNormWeight).
   auto mass = weightedTestMass(axes, testNormWeightTerms(axes, norm), tolerance);
-  auto fieldValues = boba::make_ttm_from_matrices<4, host_space, double>(fieldEvaluation);
   // field: -1 none, 0 E_x, 1 B_y: the (x, t) profile (FieldProfile) multiplies the x and t weights
   const auto &profile = fieldProfile();
   auto term = [&](size_t derivativeAxis, const Eigen::VectorXd &ux,
@@ -520,7 +533,7 @@ inline System assemble(const std::vector<Axis> &axes, const LorentzFactors &h,
   };
   const Eigen::VectorXd onesX = Eigen::VectorXd::Ones(axes[2].points.size());
   const Eigen::VectorXd onesZ = Eigen::VectorXd::Ones(axes[3].points.size());
-  auto transport = term(1, onesX, onesZ, 1.0);
+  transport = term(1, onesX, onesZ, 1.0);
   if (Ex != 0.0) { for (int r = 0; r < profile.rank(0); ++r) transport += term(2, onesX, onesZ, qOverM * Ex, 0, r); }
   for (Eigen::Index k = 0; k < h.left.cols(); ++k)
   {
@@ -537,12 +550,12 @@ inline System assemble(const std::vector<Axis> &axes, const LorentzFactors &h,
     }
     DpgBoba::round(transport, tolerance);
   }
-  TTMatrix gram;
   if (norm.separable) gram = mass + separableStiffness(axes, norm, tolerance);
   else gram = transport.transpose() * transport + mass;
   DpgBoba::round(gram, tolerance);
-  auto volume = -1.0 * (transport.transpose() * fieldValues);
+  volume = -1.0 * (transport.transpose() * fieldValues);
   DpgBoba::round(volume, tolerance);
+  }
   std::vector<TTMatrix> bilinear = {volume};
   std::vector<std::string> names = {"test", "f"};
   std::vector<Sizes> sizes = {testSizes, fieldSizes};

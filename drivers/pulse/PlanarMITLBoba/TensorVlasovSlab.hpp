@@ -120,6 +120,13 @@ public:
     _hasInitial = true;
   }
   void setInitialTrace(const TensorVlasovSlab &previous) { setInitialTrace(previous.finalTrace(), previous.finalFace()); }
+  /// start this slab's first solve from the previous slab's iterate (same mesh: same block sizes)
+  void warmStartFrom(const TensorVlasovSlab &previous) { _iterate = previous._iterate; }
+  /// AMEn residual and rounding tolerances for the next solve (<= 0: the problem's, --tolerance and --chebTolerance)
+  void setSolveTolerances(double amenTolerance, double roundingTolerance)
+  {
+    _amenTolerance = amenTolerance; _roundingTolerance = roundingTolerance;
+  }
 
   /// solve with the current fields and data; returns |f - f_previous| / |f| in L2 (1 on the first solve)
   double solve()
@@ -132,8 +139,12 @@ public:
     // the x-face outflow parts are free traces, as production's inflow-only boundary condition (electrons return to the
     // cathode early on; PLANAR_MITL_TT_PRESCRIBED_OUTFLOW=1: zero, as the single-slab comparisons)
     const bool freeOutflow = std::getenv("PLANAR_MITL_TT_PRESCRIBED_OUTFLOW") == nullptr;
+    // the explicit-S build forms its element operators itself; only the compress-then-multiply build
+    // (CAMELLIA_EXPLICIT_S_BUILD=tt) reads the TT operator blocks
+    const char *buildEnv = std::getenv("CAMELLIA_EXPLICIT_S_BUILD");
+    const bool needOperators = buildEnv && (std::string(buildEnv) == "tt" || std::string(buildEnv) == "compare");
     auto system = assemble(_axes, *_h, _problem.qOverM, _problem.Ex, _problem.By, _norm, _problem.svdTolerance,
-                           OutflowFaces{freeOutflow, freeOutflow});
+                           OutflowFaces{freeOutflow, freeOutflow}, needOperators);
     auto rhs = inflowRHS(system, _axes, *_h, _problem);
     if (_hasInitial) { rhs(0) += _initialLoad; DpgBoba::round(rhs(0), _problem.svdTolerance); }
     _names = system.names;
@@ -144,6 +155,8 @@ public:
     if (_problem.splitAxes == "auto") for (size_t d = 0; d < 4; ++d) ex.split[d] = _axes[d].vertices.size() > 2;
     else if (_problem.splitAxes.size() == 4) for (size_t d = 0; d < 4; ++d) ex.split[d] = _problem.splitAxes[d] == '1';
     ex.computeErrorRepresentation = false;
+    if (_amenTolerance > 0) ex.amen.tolerance = _amenTolerance;
+    if (_roundingTolerance > 0) { ex.tolerance = _roundingTolerance; ex.amen.roundingTolerance = _roundingTolerance; }
     ex.iterate = &_iterate;
     const double assembly = std::chrono::duration<double>(clock::now() - t0).count();
     auto solution = solveExplicitSchur(system, rhs, _axes, *_h, _problem.qOverM, _problem.Ex, _problem.By, ex, _norm);
@@ -161,7 +174,8 @@ public:
     }
     _solution = solution; _solved = true;
     std::cout << "tt_slab solve: fields rank " << _fieldRanks[0] << "," << _fieldRanks[1] << " inflow n " << _inflowDensity
-              << " initial " << (_hasInitial ? "trace" : "zero") << " |f| " << std::sqrt(ff) << " rel_change " << change
+              << " initial " << (_hasInitial ? "trace" : "zero") << " amen_tol " << ex.amen.tolerance << " rounding " << ex.tolerance
+              << " |f| " << std::sqrt(ff) << " rel_change " << change
               << " assembly " << assembly << " s total " << total << " s" << std::endl;
     return change;
   }
@@ -231,6 +245,7 @@ private:
   double _inflowDensity = 0;
   TTVector _initialLoad; bool _hasInitial = false;
   BlockVector _iterate, _solution; bool _solved = false;
+  double _amenTolerance = 0, _roundingTolerance = 0;
   std::vector<std::string> _names;
 };
 } // namespace PlanarMITLBoba
