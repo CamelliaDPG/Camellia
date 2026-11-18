@@ -319,6 +319,8 @@ inline ExplicitSchurOptions explicitSchurOptions(const PlanarMITL::ComparisonPro
   ex.amen.scaleSites = std::getenv("PLANAR_MITL_AMEN_SCALE_SITES") != nullptr;   // S~ is Jacobi-scaled already
   // site Jacobi halves the site GMRES iterations on S~ (level 1: 177 -> 98 per sweep, same error)
   ex.amen.siteJacobi = std::getenv("PLANAR_MITL_AMEN_NO_SITE_JACOBI") == nullptr;
+  // S~ is SPD: PLANAR_MITL_AMEN_SITE_CG=1 solves the (SPD Galerkin) site systems by PCG (GMRES fallback per site)
+  ex.amen.siteCG = std::getenv("PLANAR_MITL_AMEN_SITE_CG") != nullptr;
   // |r~| floors near the S~ TT tolerance times a conditioning factor (level 2: ~2e-3 at sTol 1e-4), so stop on stagnation
   if (problem.amenStagnation >= 0) ex.amen.stagnationReduction = problem.amenStagnation;
   if (ex.amen.stagnationReduction < 0) ex.amen.stagnationReduction = 0.1;

@@ -36,6 +36,9 @@ struct AmenOptions
   bool scaleSites = true;
   // Matrix-free site GMRES (localSolver 4): right-precondition by the inverse diagonal of the site operator.
   bool siteJacobi = false;
+  // matrix-free site solves (localSolver 4) by preconditioned CG instead of GMRES: for SPD operators (explicit S),
+  // whose Galerkin site systems are SPD; falls back to GMRES at a site on non-positive curvature
+  bool siteCG = false;
   // Host threads for the matrix-free coupled site apply (BoBa site_apply_threads); 0: BOBA_AMEN_THREADS, else 1.
   int siteThreads = 0;
   // With a caller residual: stop when it fell by less than this fraction over two sweeps (0: off; < 0: the solver
@@ -136,6 +139,7 @@ boba::BlockVector<host_tt_vector<D>> solveAmen(
   solver.scale_coupled_site_system = options.scaleSites;
   solver.site_apply_threads = options.siteThreads;
   solver.site_jacobi_preconditioner = options.siteJacobi;
+  solver.use_cg_for_coupled_site_solve = options.siteCG;
   solver.packed_operator = packedOperator;   // when set, matrix's cores are placeholders (see TensorTrainAMENBlock)
   if (options.rieszTolerance > 0) { solver.local_solution_svd_tolerance_relative_per_block = {options.rieszTolerance}; }
   // a caller residual is cheap: certify by it after every sweep (the largest local residual can stall above the
@@ -143,8 +147,10 @@ boba::BlockVector<host_tt_vector<D>> solveAmen(
   solver.certify_every_sweep = bool(globalResidual);
   solver.stagnation_reduction = globalResidual ? std::max(0.0, options.stagnationReduction) : 0.0;
   std::mt19937 generator(options.seed);
-  return solver.solve(matrix, rhs, guess ? *guess : initialGuess(rhs, options.seed), generator,
-                      [&](const boba::BlockVector<host_tt_vector<D>> &x) { return globalResidual ? globalResidual(x) : -1.0; });
+  auto result = solver.solve(matrix, rhs, guess ? *guess : initialGuess(rhs, options.seed), generator,
+                             [&](const boba::BlockVector<host_tt_vector<D>> &x) { return globalResidual ? globalResidual(x) : -1.0; });
+  if (options.siteCG) std::cout << "block AMEn: site CG fallbacks to GMRES " << solver.cg_fallbacks << std::endl;
+  return result;
 }
 
 /// Also report absolute residuals: the trial RHS blocks of a DPG system vanish.
