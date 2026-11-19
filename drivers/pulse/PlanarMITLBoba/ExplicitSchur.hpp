@@ -75,7 +75,12 @@ struct ExplicitSchurOptions
   // scaling) depends only on the mesh, the bases and the norm; only the pairs involving f change with the fields.  The
   // key covers those (axes relative to their first vertex, so time slabs of equal shape share it); on a key mismatch
   // the cache is rebuilt.  PLANAR_MITL_TT_NO_S_CACHE=1: always build every pair.
-  struct SCache { std::string key; std::map<std::pair<size_t, size_t>, TTMatrix> blocks; };
+  struct SCache
+  {
+    std::string key;
+    std::map<std::pair<size_t, size_t>, TTMatrix> blocks;                                   // dense and tt builds
+    std::map<std::pair<size_t, size_t>, std::vector<boba::CoreSliceSparsity<double>>> packed; // tt build, packed S
+  };
   std::shared_ptr<SCache> sCache;
   // > 0: a separate Lanczos run (from c~) for lambda_min/max at setup.  0 (default): the Ritz values come from the
   // CG runs of the e_s estimate themselves (no extra applies); the bounds decide only after energyCGMinSteps steps,
@@ -860,6 +865,27 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
     for (size_t d = 0; d < 4; ++d) { M.cores[d].resize({1, rows[d], cols[d], 1}); M.cores[d].fill_with_zeros(); }
     return M;
   };
+  // the trace-trace S~ cache (ExplicitSchurOptions::sCache): key on what those blocks depend on
+  const bool useSCache = opt.sCache && (buildMode == "dense" || buildMode == "tt") && norm.separable
+                         && std::getenv("PLANAR_MITL_TT_NO_S_CACHE") == nullptr;
+  if (useSCache)
+  {
+    std::ostringstream k; k << std::setprecision(17) << buildMode << (packedMode ? "+packed" : "") << '|' << opt.sTolerance << '|' << norm.alpha
+                            << ',' << norm.meshScale << ',' << norm.transportScale << ',' << norm.c << ',' << norm.accelerationBounds[0]
+                            << ',' << norm.accelerationBounds[1];
+    for (const char *e : {"CAMELLIA_EXPLICIT_S_DTOL", "CAMELLIA_EXPLICIT_S_BTOL", "CAMELLIA_EXPLICIT_S_ZTOL", "CAMELLIA_EXPLICIT_S_SKETCH", "CAMELLIA_EXPLICIT_S_ZIPUP"})
+      k << '|' << e << '=' << (std::getenv(e) ? std::getenv(e) : "");
+    for (size_t b = 0; b < system.names.size(); ++b) { k << '|' << system.names[b]; for (size_t d = 0; d < 4; ++d) k << ',' << system.sizes[b][d]; }
+    for (size_t d = 0; d < 4; ++d)
+    {
+      k << "|a" << d << ':' << axes[d].points.size() << ',' << nbT[d] << ',' << nbF[d] << ',' << nbJ[d];
+      for (double v : axes[d].vertices) k << ',' << v - axes[d].vertices.front();
+    }
+    if (opt.sCache->key != k.str()) { opt.sCache->blocks.clear(); opt.sCache->packed.clear(); opt.sCache->key = k.str(); }
+  }
+  auto cachedTracePair = [&](size_t a, size_t b) {
+    return useSCache && blocks[a].normal >= 0 && blocks[b].normal >= 0;
+  };
   if (buildMode == "tt" || buildMode == "compare")
   {
     const auto tb0 = clock::now();
@@ -921,9 +947,39 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
       }
       std::cout << "explicit_S tt-build B block " << system.names[a + 1] << " ranks=" << Bm.ranks_string() << std::endl;
     }
+    size_t ttReused = 0;
     for (const auto &pr : pairs)
     {
       const size_t a = pr.first, b = pr.second; const auto tq = clock::now();
+      if (cachedTracePair(a, b))
+      {
+        Sizes rows, cols; for (size_t d = 0; d < 4; ++d) { rows[d] = blocks[a].global[d]; cols[d] = blocks[b].global[d]; }
+        if (packedMode)
+        {
+          const auto it = opt.sCache->packed.find(pr);
+          if (it != opt.sCache->packed.end())
+          {
+            packedS[a][b] = it->second; Stt[a][b] = placeholderTT(rows, cols);
+            for (const auto &c : it->second) packedBytes += double(c.blocks.size()) * sizeof(double);
+            if (a != b)
+            {
+              packedS[b][a].clear();
+              for (const auto &c : it->second) { packedS[b][a].push_back(boba::transpose_core_slices(c)); packedBytes += double(c.blocks.size()) * sizeof(double); }
+              Stt[b][a] = placeholderTT(cols, rows);
+            }
+            ++ttReused; continue;
+          }
+        }
+        else
+        {
+          const auto it = opt.sCache->blocks.find(pr);
+          if (it != opt.sCache->blocks.end())
+          {
+            Stt[a][b] = it->second; if (a != b) Stt[b][a] = it->second.transpose();
+            ++ttReused; continue;
+          }
+        }
+      }
       std::array<size_t, 4> zr{};
       const double zTol = std::getenv("CAMELLIA_EXPLICIT_S_ZTOL") ? std::atof(std::getenv("CAMELLIA_EXPLICIT_S_ZTOL")) : 0.3 * opt.sTolerance;
       const size_t ell = std::getenv("CAMELLIA_EXPLICIT_S_SKETCH") ? size_t(std::atoi(std::getenv("CAMELLIA_EXPLICIT_S_SKETCH"))) : 160;
@@ -936,6 +992,7 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
         for (size_t d = 0; d < 4; ++d) { bytes += double(pc[d].blocks.size()) * sizeof(double); rk << ", " << pc[d].ra2; }
         rk << " )";
         packedS[a][b].assign(pc.begin(), pc.end());
+        if (cachedTracePair(a, b)) opt.sCache->packed[pr] = packedS[a][b];
         // opt-in dump for structure studies: <dir>/S_<row>_<col>_core<d>.bin, header int64 ra1 n m ra2 nblocks, then
         // nblocks (n, m) pairs as int64, then the blocks as doubles (ra1 x ra2 each, column-major), in pair order
         if (const char *dumpDir = std::getenv("CAMELLIA_EXPLICIT_S_DUMP_DIR"))
@@ -976,7 +1033,9 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
                 << " (zip-up " << zr[1] << "," << zr[2] << "," << zr[3] << "; " << seconds(tq) << " s)" << std::endl;
       Stt[a][b] = M;
       if (a != b) Stt[b][a] = M.transpose();
+      if (cachedTracePair(a, b)) opt.sCache->blocks[pr] = M;
     }
+    if (useSCache) std::cout << "explicit_S S cache (tt build): " << ttReused << " trace-trace blocks reused" << std::endl;
     std::cout << "explicit_S tt-build total " << seconds(tb0) << " s" << (packedMode ? " (packed S: " + std::to_string(packedBytes / 1e9) + " GB)" : std::string()) << std::endl;
     reportMemory("after tt-build");
   }
@@ -986,20 +1045,8 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
   if (buildMode == "tt") { S.swap(Stt); std::vector<std::vector<TTMatrix>>().swap(Stt); pi = pairs.size(); }
   // trace-trace blocks from the cache (see ExplicitSchurOptions::sCache); the rest are built below
   std::vector<std::pair<size_t, size_t>> buildPairs = pairs;
-  std::string sCacheKey;
-  const bool useSCache = opt.sCache && buildMode == "dense" && norm.separable && std::getenv("PLANAR_MITL_TT_NO_S_CACHE") == nullptr;
-  if (useSCache)
+  if (useSCache && buildMode == "dense")
   {
-    std::ostringstream k; k << std::setprecision(17) << opt.sTolerance << '|' << norm.alpha << ',' << norm.meshScale << ',' << norm.transportScale
-                            << ',' << norm.c << ',' << norm.accelerationBounds[0] << ',' << norm.accelerationBounds[1];
-    for (size_t b = 0; b < system.names.size(); ++b) { k << '|' << system.names[b]; for (size_t d = 0; d < 4; ++d) k << ',' << system.sizes[b][d]; }
-    for (size_t d = 0; d < 4; ++d)
-    {
-      k << "|a" << d << ':' << axes[d].points.size() << ',' << nbT[d] << ',' << nbF[d] << ',' << nbJ[d];
-      for (double v : axes[d].vertices) k << ',' << v - axes[d].vertices.front();
-    }
-    sCacheKey = k.str();
-    if (opt.sCache->key != sCacheKey) { opt.sCache->blocks.clear(); opt.sCache->key = sCacheKey; }
     buildPairs.clear();
     size_t reused = 0;
     for (const auto &pr : pairs)
@@ -1137,7 +1184,7 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
       std::cout << "explicit_S block " << system.names[a + 1] << "," << system.names[b + 1] << " ranks=" << M.ranks_string() << std::endl;
       S[a][b] = M;
       if (a != b) S[b][a] = M.transpose();
-      if (useSCache && blocks[a].normal >= 0 && blocks[b].normal >= 0) opt.sCache->blocks[{a, b}] = M;
+      if (cachedTracePair(a, b)) opt.sCache->blocks[{a, b}] = M;
     }
     tSvd += seconds(ts);
     reportMemory("after S pass " + std::to_string(pass));
