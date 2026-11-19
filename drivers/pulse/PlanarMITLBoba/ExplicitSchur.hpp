@@ -18,6 +18,8 @@
 #include <iomanip>
 #include <atomic>
 #include <map>
+#include <memory>
+#include <sstream>
 #include <random>
 #include <mutex>
 #include <thread>
@@ -68,6 +70,13 @@ struct ExplicitSchurOptions
   // the solver error e_s (CG estimate esEst, upper estimate esHi), from the last energy report
   struct EnergyResult { double J0 = -1, J = -1, eta = -1, es = -1, esHi = -1; };
   EnergyResult *energy = nullptr;
+  // assemble-then-compress build: a cache of the trace-trace blocks of S~ = P S P.  With the separable (graph-oplus)
+  // test norm, G^{-1} and the trace blocks of B are field-independent, so S~_ab for two trace blocks (and their
+  // scaling) depends only on the mesh, the bases and the norm; only the pairs involving f change with the fields.  The
+  // key covers those (axes relative to their first vertex, so time slabs of equal shape share it); on a key mismatch
+  // the cache is rebuilt.  PLANAR_MITL_TT_NO_S_CACHE=1: always build every pair.
+  struct SCache { std::string key; std::map<std::pair<size_t, size_t>, TTMatrix> blocks; };
+  std::shared_ptr<SCache> sCache;
   // > 0: a separate Lanczos run (from c~) for lambda_min/max at setup.  0 (default): the Ritz values come from the
   // CG runs of the e_s estimate themselves (no extra applies); the bounds decide only after energyCGMinSteps steps,
   // since early Ritz values overestimate lambda_min.  lambda_min/max are kept over all CG runs (S~ is fixed).
@@ -975,14 +984,45 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
   size_t pi = 0; int pass = 0;
   double tElements = 0, tSvd = 0, tB = 0, tG = 0, tS = 0, tScatter = 0, tTtSvd = 0;
   if (buildMode == "tt") { S.swap(Stt); std::vector<std::vector<TTMatrix>>().swap(Stt); pi = pairs.size(); }
-  while (pi < pairs.size())
+  // trace-trace blocks from the cache (see ExplicitSchurOptions::sCache); the rest are built below
+  std::vector<std::pair<size_t, size_t>> buildPairs = pairs;
+  std::string sCacheKey;
+  const bool useSCache = opt.sCache && buildMode == "dense" && norm.separable && std::getenv("PLANAR_MITL_TT_NO_S_CACHE") == nullptr;
+  if (useSCache)
+  {
+    std::ostringstream k; k << std::setprecision(17) << opt.sTolerance << '|' << norm.alpha << ',' << norm.meshScale << ',' << norm.transportScale
+                            << ',' << norm.c << ',' << norm.accelerationBounds[0] << ',' << norm.accelerationBounds[1];
+    for (size_t b = 0; b < system.names.size(); ++b) { k << '|' << system.names[b]; for (size_t d = 0; d < 4; ++d) k << ',' << system.sizes[b][d]; }
+    for (size_t d = 0; d < 4; ++d)
+    {
+      k << "|a" << d << ':' << axes[d].points.size() << ',' << nbT[d] << ',' << nbF[d] << ',' << nbJ[d];
+      for (double v : axes[d].vertices) k << ',' << v - axes[d].vertices.front();
+    }
+    sCacheKey = k.str();
+    if (opt.sCache->key != sCacheKey) { opt.sCache->blocks.clear(); opt.sCache->key = sCacheKey; }
+    buildPairs.clear();
+    size_t reused = 0;
+    for (const auto &pr : pairs)
+    {
+      const auto it = opt.sCache->blocks.find(pr);
+      if (blocks[pr.first].normal >= 0 && blocks[pr.second].normal >= 0 && it != opt.sCache->blocks.end())
+      {
+        S[pr.first][pr.second] = it->second;
+        if (pr.first != pr.second) S[pr.second][pr.first] = it->second.transpose();
+        ++reused;
+      }
+      else buildPairs.push_back(pr);
+    }
+    std::cout << "explicit_S S cache: " << reused << " trace-trace blocks reused, " << buildPairs.size() << " built" << std::endl;
+  }
+  while (pi < buildPairs.size())
   {
     std::vector<std::pair<size_t, size_t>> ps; double bytes = 0;
-    while (pi < pairs.size())
+    while (pi < buildPairs.size())
     {
-      const double bb = double(nel) * blocks[pairs[pi].first].localSize() * blocks[pairs[pi].second].localSize() * 8.0;
+      const double bb = double(nel) * blocks[buildPairs[pi].first].localSize() * blocks[buildPairs[pi].second].localSize() * 8.0;
       if (!ps.empty() && bytes + bb > passBytes) break;
-      ps.push_back(pairs[pi]); bytes += bb; ++pi;
+      ps.push_back(buildPairs[pi]); bytes += bb; ++pi;
     }
     // element tensors T_ab: mode d index m_d = c_d + cells_d (i_d + nA_d j_d), mode 0 fastest
     std::vector<std::vector<double>> T(ps.size());
@@ -1097,6 +1137,7 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
       std::cout << "explicit_S block " << system.names[a + 1] << "," << system.names[b + 1] << " ranks=" << M.ranks_string() << std::endl;
       S[a][b] = M;
       if (a != b) S[b][a] = M.transpose();
+      if (useSCache && blocks[a].normal >= 0 && blocks[b].normal >= 0) opt.sCache->blocks[{a, b}] = M;
     }
     tSvd += seconds(ts);
     reportMemory("after S pass " + std::to_string(pass));

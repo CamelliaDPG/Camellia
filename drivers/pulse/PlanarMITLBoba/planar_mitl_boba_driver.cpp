@@ -341,6 +341,7 @@ int runSlabTest(int argc, char **argv)
   const double T = vertices[1].back() - vertices[1].front();
   for (auto &t : next[1]) t += T;
   TensorVlasovSlab second(problem, next);
+  second.shareSCache(first.sCache());   // as the coupled backend does: the trace-trace blocks of S~ carry over
   sampleFields(second, T);
   second.setInflowDensity(problem.inflowDensity);
   second.setInitialTrace(first);

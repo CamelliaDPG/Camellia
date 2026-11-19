@@ -36,6 +36,8 @@ struct TensorVlasovBackendState
   // discretization error estimate.  0: the driver's --fixedPointTol only.
   double fixedPointTheta = 0;
   double userFixedPointTolerance = -1;   // the driver's tolerance, read on the first substep
+  // the trace-trace blocks of S~, shared by all slabs (field-independent; keyed by mesh shape and norm)
+  std::shared_ptr<PlanarMITLBoba::ExplicitSchurOptions::SCache> sCache = std::make_shared<PlanarMITLBoba::ExplicitSchurOptions::SCache>();
   std::unique_ptr<TensorVlasovSlab> slab;  // the current slab
   double slabT0 = std::numeric_limits<double>::quiet_NaN();
   int slabOrdinal = -1;
@@ -129,6 +131,7 @@ makeTensorVlasovBackend(std::shared_ptr<TensorVlasovBackendState> state)
         throw std::runtime_error("TT Vlasov backend: the phase-space mesh is not the tensor product of its axes ("
                                  + std::to_string(form.vlasovMesh()->numActiveElements()) + " cells, product " + std::to_string(cells) + ")");
       auto next = std::make_unique<TensorVlasovSlab>(state->problem, vertices);
+      next->shareSCache(state->sCache);
       if (state->slab && state->slab->solved())
       {
         next->setInitialTrace(*state->slab);

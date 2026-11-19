@@ -122,6 +122,9 @@ public:
   void setInitialTrace(const TensorVlasovSlab &previous) { setInitialTrace(previous.finalTrace(), previous.finalFace()); }
   /// start this slab's first solve from the previous slab's iterate (same mesh: same block sizes)
   void warmStartFrom(const TensorVlasovSlab &previous) { _iterate = previous._iterate; }
+  /// share the field-independent trace-trace blocks of S~ (ExplicitSchurOptions::sCache) with other slabs
+  void shareSCache(std::shared_ptr<ExplicitSchurOptions::SCache> cache) { _sCache = std::move(cache); }
+  std::shared_ptr<ExplicitSchurOptions::SCache> sCache() const { return _sCache; }
   /// AMEn residual and rounding tolerances for the next solve (<= 0: the problem's, --tolerance and --chebTolerance)
   void setSolveTolerances(double amenTolerance, double roundingTolerance)
   {
@@ -159,6 +162,7 @@ public:
     if (_roundingTolerance > 0) { ex.tolerance = _roundingTolerance; ex.amen.roundingTolerance = _roundingTolerance; }
     ex.iterate = &_iterate;
     ex.energy = &_energy;
+    ex.sCache = _sCache;
     // the staged stopping test (e_s <= theta eta) makes the energy report cheap: its CG stops once the bounds decide,
     // instead of running to convergence (25 s per substep at p = 2 on the production mesh); default theta = 0.2 unless
     // --explicitSchurTheta is set; PLANAR_MITL_TT_THETA=<value> overrides (0: off).  Up to two passes if e_s > theta eta.
@@ -257,6 +261,7 @@ private:
   TTVector _initialLoad; bool _hasInitial = false;
   BlockVector _iterate, _solution; bool _solved = false;
   ExplicitSchurOptions::EnergyResult _energy;
+  std::shared_ptr<ExplicitSchurOptions::SCache> _sCache = std::make_shared<ExplicitSchurOptions::SCache>();
   double _amenTolerance = 0, _roundingTolerance = 0;
   std::vector<std::string> _names;
 };
