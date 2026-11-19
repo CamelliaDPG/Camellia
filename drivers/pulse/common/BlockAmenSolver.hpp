@@ -39,6 +39,7 @@ struct AmenOptions
   // matrix-free site solves (localSolver 4) by preconditioned CG instead of GMRES: for SPD operators (explicit S),
   // whose Galerkin site systems are SPD; falls back to GMRES at a site on non-positive curvature
   bool siteCG = false;
+  double siteShift = 0;   // matrix-free site solves of (site operator + siteShift I) (TensorTrainAMENBlock::site_shift)
   double siteCGEnergyTolerance = 0;   // siteCG: energy-norm site stop (TensorTrainAMENBlock::cg_energy_tolerance); 0: off
   // Host threads for the matrix-free coupled site apply (BoBa site_apply_threads); 0: BOBA_AMEN_THREADS, else 1.
   int siteThreads = 0;
@@ -141,6 +142,7 @@ boba::BlockVector<host_tt_vector<D>> solveAmen(
   solver.site_apply_threads = options.siteThreads;
   solver.site_jacobi_preconditioner = options.siteJacobi;
   solver.use_cg_for_coupled_site_solve = options.siteCG;
+  solver.site_shift = options.siteShift;
   solver.cg_energy_tolerance = options.siteCGEnergyTolerance;
   solver.packed_operator = packedOperator;   // when set, matrix's cores are placeholders (see TensorTrainAMENBlock)
   if (options.rieszTolerance > 0) { solver.local_solution_svd_tolerance_relative_per_block = {options.rieszTolerance}; }

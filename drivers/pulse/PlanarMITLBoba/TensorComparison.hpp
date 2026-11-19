@@ -328,6 +328,9 @@ inline ExplicitSchurOptions explicitSchurOptions(const PlanarMITL::ComparisonPro
   ex.amen.siteCG = std::getenv("PLANAR_MITL_AMEN_SITE_GMRES") == nullptr;
   ex.amen.siteCGEnergyTolerance = 1e-2;
   if (const char *e = std::getenv("PLANAR_MITL_AMEN_SITE_CG_ENERGY")) ex.amen.siteCGEnergyTolerance = std::atof(e);
+  // PLANAR_MITL_AMEN_SITE_SHIFT=sigma: solve the site systems of (S~ + sigma I) (SPD if sigma exceeds S~'s compression
+  // error); the exact residual and the correction passes refine toward S~ y = c~
+  if (const char *e = std::getenv("PLANAR_MITL_AMEN_SITE_SHIFT")) ex.amen.siteShift = std::atof(e);
   // |r~| floors near the S~ TT tolerance times a conditioning factor (level 2: ~2e-3 at sTol 1e-4), so stop on stagnation
   if (problem.amenStagnation >= 0) ex.amen.stagnationReduction = problem.amenStagnation;
   if (ex.amen.stagnationReduction < 0) ex.amen.stagnationReduction = 0.1;
