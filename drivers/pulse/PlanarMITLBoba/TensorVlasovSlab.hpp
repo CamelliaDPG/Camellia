@@ -125,6 +125,18 @@ public:
   /// share the field-independent trace-trace blocks of S~ (ExplicitSchurOptions::sCache) with other slabs
   void shareSCache(std::shared_ptr<ExplicitSchurOptions::SCache> cache) { _sCache = std::move(cache); }
   std::shared_ptr<ExplicitSchurOptions::SCache> sCache() const { return _sCache; }
+  /// at most this many correction passes in the next solve (< 0: the default, 2 with theta stopping)
+  void setMaxPasses(int passes) { _maxPasses = passes; }
+  /// retry mode for the next solve, after a failed one: GMRES site solves, S tolerance <= 1e-5, no passes, cold start
+  void setRetry(bool retry) { _retry = retry; }
+  /// undo the last solve (solution, iterate), e.g. before a retry
+  void rollback() { _solution = _solutionBefore; _iterate = _iterateBefore; _solved = _solvedBefore; }
+  /// the last solve looks sound: residual below that of zero, finite eta
+  bool healthy() const
+  {
+    if (_energy.J0 < 0) return true;   // no energy report (a solver path without it): nothing to judge by
+    return (_energy.residual < 0 || _energy.residual < 1.0) && std::isfinite(_energy.eta) && _energy.eta >= 0 && std::isfinite(_energy.J);
+  }
   /// AMEn residual and rounding tolerances for the next solve (<= 0: the problem's, --tolerance and --chebTolerance)
   void setSolveTolerances(double amenTolerance, double roundingTolerance)
   {
@@ -169,6 +181,18 @@ public:
     if (const char *thetaEnv = std::getenv("PLANAR_MITL_TT_THETA")) ex.theta = std::atof(thetaEnv);
     else if (ex.theta <= 0) ex.theta = 0.2;
     if (ex.theta > 0 && ex.refinements <= 0) ex.refinements = 2;
+    if (_maxPasses >= 0) ex.refinements = _maxPasses;
+    _solutionBefore = _solution; _iterateBefore = _iterate; _solvedBefore = _solved;
+    if (_retry)
+    {
+      ex.amen.siteCG = false;
+      ex.sTolerance = std::min(ex.sTolerance, 1e-5);
+      ex.refinements = 0;
+      ex.iterate = nullptr;
+      _iterate = BlockVector();
+      std::cout << "tt_slab: retry with GMRES site solves, S tolerance " << ex.sTolerance << ", no passes, cold start" << std::endl;
+      _retry = false;
+    }
     const double assembly = std::chrono::duration<double>(clock::now() - t0).count();
     auto solution = solveExplicitSchur(system, rhs, _axes, *_h, _problem.qOverM, _problem.Ex, _problem.By, ex, _norm);
     const double total = std::chrono::duration<double>(clock::now() - t0).count();
@@ -261,6 +285,8 @@ private:
   TTVector _initialLoad; bool _hasInitial = false;
   BlockVector _iterate, _solution; bool _solved = false;
   ExplicitSchurOptions::EnergyResult _energy;
+  int _maxPasses = -1; bool _retry = false;
+  BlockVector _solutionBefore, _iterateBefore; bool _solvedBefore = false;
   std::shared_ptr<ExplicitSchurOptions::SCache> _sCache = std::make_shared<ExplicitSchurOptions::SCache>();
   double _amenTolerance = 0, _roundingTolerance = 0;
   std::vector<std::string> _names;

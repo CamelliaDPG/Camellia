@@ -68,7 +68,7 @@ struct ExplicitSchurOptions
   bool computeErrorRepresentation = true;
   // amen (out): the energy brackets of the returned solution, J = eta^2 + e_s^2 (J0 = J(0)): the DPG estimate eta and
   // the solver error e_s (CG estimate esEst, upper estimate esHi), from the last energy report
-  struct EnergyResult { double J0 = -1, J = -1, eta = -1, es = -1, esHi = -1; };
+  struct EnergyResult { double J0 = -1, J = -1, eta = -1, es = -1, esHi = -1, residual = -1; };   // residual: |r~|/|c~|
   EnergyResult *energy = nullptr;
   // assemble-then-compress build: a cache of the trace-trace blocks of S~ = P S P.  With the separable (graph-oplus)
   // test norm, G^{-1} and the trace blocks of B are field-independent, so S~_ab for two trace blocks (and their
@@ -1566,7 +1566,9 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
     if (opt.iterate && opt.iterate->block_size == nt) std::cout << "explicit_S amen: warm start from the previous iterate" << std::endl;
     auto yVec = [&](const BlockVector &y) { std::vector<TTVector> v(nt); for (size_t a = 0; a < nt; ++a) v[a] = y(a); return v; };
     energySetup();
-    double Jprev = -1;
+    double Jprev = -1, rnPrev = -1;
+    BlockVector yPrev;
+    ExplicitSchurOptions::EnergyResult Eprev;
     const double s0 = std::sqrt(J0);
     for (int it = 0;; ++it)
     {
@@ -1579,13 +1581,26 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
       for (size_t a = 0; a < nt; ++a) { cF[a] = toFull(ct[a]); target[a] = cF[a] - Sy[a]; rn += target[a].squaredNorm(); cn += cF[a].squaredNorm(); }
       rn = std::sqrt(rn);
       const auto E = reportEnergy(it == 0 ? "solve" : "pass " + std::to_string(it), yVec(yS), yFull, cF, Sy, target);
-      if (opt.energy) *opt.energy = ExplicitSchurOptions::EnergyResult{J0, E.J, E.etaEst, E.esEst, E.esHi};
+      const ExplicitSchurOptions::EnergyResult Enow{J0, E.J, E.etaEst, E.esEst, E.esHi, rn / std::sqrt(cn)};
+      // a correction pass that makes the residual grow (an operator that is not numerically SPD, or a failed inner
+      // solve) is undone, and the passes stop: corrections must not amplify the error
+      if (rnPrev >= 0 && !(rn < rnPrev))
+      {
+        std::cout << "explicit_S staged: pass " << it << " raised |r~|/|c~| from " << rnPrev / std::sqrt(cn) << " to " << rn / std::sqrt(cn)
+                  << "; keeping the previous iterate and stopping the passes" << std::endl;
+        yS = yPrev;
+        if (opt.energy) *opt.energy = Eprev;
+        break;
+      }
+      if (opt.energy) *opt.energy = Enow;
+      rnPrev = rn; Eprev = Enow;
       // a posteriori: J_prev - J = e_s(prev)^2 - e_s^2 <= e_s(prev)^2 (a lower bound, sharp once e_s << e_s(prev))
       if (Jprev >= 0)
         std::cout << "explicit_S energy pass " << it << ": a posteriori e_s(previous)/sqrt(J0) >= "
                   << std::sqrt(std::max(0.0, Jprev - E.J)) / s0 << std::endl;
       Jprev = E.J;
       if (it >= opt.refinements) break;
+      yPrev = yS;
       // stop when the CG upper bound on e_s is below theta eta (CG ran until the bounds decided, or converged)
       const double etaLowCG = std::sqrt(std::max(0.0, E.J - E.esHi * E.esHi));
       const bool upperDecides = E.esHi <= opt.theta * etaLowCG;

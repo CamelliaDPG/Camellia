@@ -29,6 +29,7 @@ struct TensorVlasovBackendState
   bool inexact = std::getenv("PLANAR_MITL_TT_EXACT_FIXED_POINT") == nullptr;
   double inexactFactor = 0.1, looseTolerance = 1e-2;
   double lastChange = 1.0;
+  double lastEtaRel = -1;   // the previous substep's eta / sqrt(J0) (the failed-solve guard)
   // warm start a new slab's first solve from the previous slab's iterate (PLANAR_MITL_TT_NO_SLAB_WARM_START=1: cold)
   bool slabWarmStart = std::getenv("PLANAR_MITL_TT_NO_SLAB_WARM_START") == nullptr;
   // fixedPointTheta > 0: the substep loop's tolerance becomes max(fixedPointTolerance, fixedPointTheta x eta_rel), with
@@ -138,6 +139,7 @@ makeTensorVlasovBackend(std::shared_ptr<TensorVlasovBackendState> state)
         if (state->slabWarmStart) next->warmStartFrom(*state->slab);
       }
       state->lastChange = 1.0;
+      state->lastEtaRel = -1;
       state->slab = std::move(next);
       state->slabT0 = form.t0();
       ++state->slabOrdinal;
@@ -216,12 +218,33 @@ makeTensorVlasovBackend(std::shared_ptr<TensorVlasovBackendState> state)
       const double scale = std::max(1.0, target / amenFinal);
       slab.setSolveTolerances(amenFinal * scale, roundFinal * scale);
     }
-    const double change = slab.solve();
+    // correction passes only near the fixed point: while f still changes by much more than the fixed-point tolerance, a
+    // solver error a few times below eta does not matter, and the passes (high-rank residual right-hand sides) are slow
+    const double fpTol = form.fixedPointTolerance();
+    slab.setMaxPasses(state->lastChange > 10 * fpTol ? 0 : -1);
+    double change = slab.solve();
+    // guard: a failed solve (residual above that of zero, non-finite or exploding eta) must not reach Maxwell
+    auto unhealthy = [&]() {
+      const double e = slab.relativeEta();
+      return !slab.healthy() || (state->lastEtaRel > 0 && e > 100 * state->lastEtaRel);
+    };
+    if (unhealthy())
+    {
+      std::cout << "TT Vlasov backend: slab " << state->slabOrdinal << " substep " << substep + 1 << " solve FAILED (|r~|/|c~| "
+                << slab.energy().residual << ", eta_rel " << slab.relativeEta() << "); retrying" << std::endl;
+      slab.rollback();
+      slab.setRetry(true);
+      change = slab.solve();
+      if (unhealthy())
+        throw std::runtime_error("TT Vlasov backend: the solve failed twice (slab " + std::to_string(state->slabOrdinal) + ", substep "
+                                 + std::to_string(substep + 1) + "); stopping rather than passing a bad f to Maxwell");
+    }
     state->lastChange = change;
     const double etaRel = slab.relativeEta();
+    state->lastEtaRel = etaRel;
     if (state->userFixedPointTolerance < 0) state->userFixedPointTolerance = form.fixedPointTolerance();
     if (state->fixedPointTheta > 0 && etaRel > 0)
-      form.setFixedPointTolerance(std::max(state->userFixedPointTolerance, state->fixedPointTheta * etaRel));
+      form.setFixedPointTolerance(std::max(state->userFixedPointTolerance, std::min(0.05, state->fixedPointTheta * etaRel)));
     const auto tMoments = clock::now();
     // the current sources for the Maxwell solve that follows
     const auto moments = tensorMomentsAtConfigurationCubature(slab, configurationMesh, form.useRelativisticCurrentMoments());
