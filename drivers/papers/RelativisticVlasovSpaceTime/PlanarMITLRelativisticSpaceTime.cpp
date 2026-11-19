@@ -2418,6 +2418,7 @@ int main(int argc, char *argv[])
       ttState->problem.explicitSchur = true;
       ttState->inflowDensity = [fM_u0]() { return fM_u0->get_n(); };
       ttState->fixedPointTheta = ttFixedPointTheta;
+      ttState->ttArgs = ttVlasovArgs;
       form->setVlasovBackend(PlanarMITLBoba::makeTensorVlasovBackend(ttState));
       if (rank == 0)
       {

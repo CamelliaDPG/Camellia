@@ -29,7 +29,13 @@ struct TensorVlasovBackendState
   bool inexact = std::getenv("PLANAR_MITL_TT_EXACT_FIXED_POINT") == nullptr;
   double inexactFactor = 0.1, looseTolerance = 1e-2;
   double lastChange = 1.0;
-  double lastEtaRel = -1;   // the previous substep's eta / sqrt(J0) (the failed-solve guard)
+  double lastEtaRel = -1;   // the previous substep's eta / sqrt(J0)
+  double etaRef = -1;       // the failed-solve guard's reference: min eta_rel over this slab's sound solves (or the last slab's)
+  // the AMEn tolerance follows the solver error: x0.3 after a solve with e_s / eta > theta, x2 after one with
+  // e_s / eta < theta / 4, within [0.01, 1] (p = 4: eta is ~4x smaller than at p = 2, so the inexact tolerance alone
+  // left e_s / eta ~0.3 and the fixed point could not converge)
+  double amenScale = 1.0, theta = 0.2;
+  std::string ttArgs;       // the TT settings (for the replay dumps)
   // warm start a new slab's first solve from the previous slab's iterate (PLANAR_MITL_TT_NO_SLAB_WARM_START=1: cold)
   bool slabWarmStart = std::getenv("PLANAR_MITL_TT_NO_SLAB_WARM_START") == nullptr;
   // fixedPointTheta > 0: the substep loop's tolerance becomes max(fixedPointTolerance, fixedPointTheta x eta_rel), with
@@ -139,6 +145,7 @@ makeTensorVlasovBackend(std::shared_ptr<TensorVlasovBackendState> state)
         if (state->slabWarmStart) next->warmStartFrom(*state->slab);
       }
       state->lastChange = 1.0;
+      if (state->lastEtaRel > 0) state->etaRef = state->lastEtaRel;
       state->lastEtaRel = -1;
       state->slab = std::move(next);
       state->slabT0 = form.t0();
@@ -215,18 +222,28 @@ makeTensorVlasovBackend(std::shared_ptr<TensorVlasovBackendState> state)
     {
       const double amenFinal = state->problem.tolerance, roundFinal = state->problem.chebTolerance;
       const double target = std::min(state->looseTolerance, state->inexactFactor * state->lastChange);
-      const double scale = std::max(1.0, target / amenFinal);
+      const double scale = state->amenScale * std::max(1.0, target / amenFinal);
       slab.setSolveTolerances(amenFinal * scale, roundFinal * scale);
     }
-    // correction passes only near the fixed point: while f still changes by much more than the fixed-point tolerance, a
-    // solver error a few times below eta does not matter, and the passes (high-rank residual right-hand sides) are slow
-    const double fpTol = form.fixedPointTolerance();
-    slab.setMaxPasses(state->lastChange > 10 * fpTol ? 0 : -1);
+    // PLANAR_MITL_TT_DUMP=<slab>:<substep>:<dir> (substep 1-based): write this solve's inputs for a standalone replay
+    if (const char *dumpEnv = std::getenv("PLANAR_MITL_TT_DUMP"))
+    {
+      int ds = -1, dk = -1; char dir[4096] = {0};
+      if (std::sscanf(dumpEnv, "%d:%d:%4095s", &ds, &dk, dir) == 3 && ds == state->slabOrdinal && dk == substep + 1)
+      {
+        std::ostringstream meta;
+        meta << std::setprecision(17) << "c " << state->problem.c << "\nqOverM " << state->problem.qOverM << "\ninflowU0 "
+             << state->problem.inflowU0 << "\ninflowSigma " << state->problem.inflowSigma << "\namenScale " << state->amenScale
+             << "\nlastChange " << state->lastChange << "\nttArgs " << state->ttArgs << "\n";
+        slab.dump(dir, Ex, By, meta.str());
+      }
+    }
     double change = slab.solve();
-    // guard: a failed solve (residual above that of zero, non-finite or exploding eta) must not reach Maxwell
+    // guard: a failed solve must not reach Maxwell -- residual above that of zero, non-finite eta, or eta_rel more than
+    // 3x this slab's best sound value (or the previous slab's last)
     auto unhealthy = [&]() {
       const double e = slab.relativeEta();
-      return !slab.healthy() || (state->lastEtaRel > 0 && e > 100 * state->lastEtaRel);
+      return !slab.healthy() || (state->etaRef > 0 && e > 3 * state->etaRef);
     };
     if (unhealthy())
     {
@@ -242,6 +259,13 @@ makeTensorVlasovBackend(std::shared_ptr<TensorVlasovBackendState> state)
     state->lastChange = change;
     const double etaRel = slab.relativeEta();
     state->lastEtaRel = etaRel;
+    if (etaRel > 0 && (state->etaRef < 0 || etaRel < state->etaRef)) state->etaRef = etaRel;
+    if (slab.energy().eta > 0)
+    {
+      const double ratio = slab.energy().es / slab.energy().eta;
+      if (ratio > state->theta) state->amenScale = std::max(0.01, 0.3 * state->amenScale);
+      else if (ratio < 0.25 * state->theta) state->amenScale = std::min(1.0, 2 * state->amenScale);
+    }
     if (state->userFixedPointTolerance < 0) state->userFixedPointTolerance = form.fixedPointTolerance();
     if (state->fixedPointTheta > 0 && etaRel > 0)
       form.setFixedPointTolerance(std::max(state->userFixedPointTolerance, std::min(0.05, state->fixedPointTheta * etaRel)));
@@ -259,7 +283,7 @@ makeTensorVlasovBackend(std::shared_ptr<TensorVlasovBackendState> state)
     std::cout << "TT Vlasov backend: slab " << state->slabOrdinal << " substep " << substep + 1 << " field ranks "
               << slab.fieldRanks()[0] << "," << slab.fieldRanks()[1] << " |E| max " << Ex.cwiseAbs().maxCoeff() << " |B| max "
               << By.cwiseAbs().maxCoeff() << " n_emit " << state->inflowDensity() << " rel_change " << change << " eta_rel " << etaRel << " e_s/eta "
-              << (slab.energy().eta > 0 ? slab.energy().es / slab.energy().eta : -1.0) << " fixed_point_tol " << form.fixedPointTolerance()
+              << (slab.energy().eta > 0 ? slab.energy().es / slab.energy().eta : -1.0) << " fixed_point_tol " << form.fixedPointTolerance() << " amen_scale " << state->amenScale
               << " seconds " << seconds << " (sampling " << sampleSeconds << (fallbackCells ? " with point fallback" : "") << ", moments "
               << momentSeconds << ")" << std::endl;
     return change;

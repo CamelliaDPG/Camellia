@@ -348,6 +348,55 @@ int runSlabTest(int argc, char **argv)
   report("slab2", second, second.solve());
   return 0;
 }
+
+/// PLANAR_MITL_SLAB_REPLAY=<dir>: solve one coupled-loop slab standalone from a backend dump (PLANAR_MITL_TT_DUMP):
+/// the command line gives the TT settings (as --ttVlasovArgs, plus --comparison --mitlInflow --separableTestNorm);
+/// c, q/m and the inflow shape come from the dump.  PLANAR_MITL_REPLAY_COLD=1: no warm start;
+/// PLANAR_MITL_REPLAY_AMEN_TOL=<tol>: the AMEn (and rounding x0.1) tolerance of the solve.
+int runSlabReplay(int argc, char **argv)
+{
+  using namespace PlanarMITL;
+  const std::string dir = std::getenv("PLANAR_MITL_SLAB_REPLAY");
+  ComparisonProblem problem;
+  const int parsed = problem.parse(argc, argv, "tensor");
+  if (parsed) return parsed == 2 ? 0 : parsed;
+  {
+    std::ifstream meta(dir + "/meta.txt"); std::string key;
+    while (meta >> key)
+    {
+      if (key == "ttArgs") { std::string rest; std::getline(meta, rest); continue; }
+      double v; meta >> v;
+      if (key == "c") problem.c = v; else if (key == "qOverM") problem.qOverM = v;
+      else if (key == "inflowU0") problem.inflowU0 = v; else if (key == "inflowSigma") problem.inflowSigma = v;
+    }
+  }
+  std::ifstream in(dir + "/slab.bin", std::ios::binary);
+  if (!in) throw std::runtime_error("replay: cannot read " + dir + "/slab.bin");
+  std::vector<std::vector<double>> vertices(4);
+  for (auto &v : vertices) { const Eigen::MatrixXd m = SlabDetail::readMatrix(in); v.assign(m.data(), m.data() + m.size()); }
+  const Eigen::MatrixXd E = SlabDetail::readMatrix(in), B = SlabDetail::readMatrix(in);
+  double n = 0; in.read(reinterpret_cast<char *>(&n), sizeof(n));
+  std::int64_t hasInitial = 0; in.read(reinterpret_cast<char *>(&hasInitial), sizeof(hasInitial));
+  TTVector load; if (hasInitial) load = SlabDetail::readTT(in);
+  std::int64_t blocks = 0; in.read(reinterpret_cast<char *>(&blocks), sizeof(blocks));
+  BlockVector iterate(static_cast<size_t>(blocks)); for (std::int64_t b = 0; b < blocks; ++b) iterate(size_t(b)) = SlabDetail::readTT(in);
+  std::cout << "replay: " << vertices[0].size() - 1 << " x " << vertices[1].size() - 1 << " x " << vertices[2].size() - 1 << " x "
+            << vertices[3].size() - 1 << " cells, t in [" << vertices[1].front() << ", " << vertices[1].back() << "], |E| max "
+            << E.cwiseAbs().maxCoeff() << ", |B| max " << B.cwiseAbs().maxCoeff() << ", n " << n << ", initial load "
+            << (hasInitial ? "yes" : "no") << ", iterate blocks " << blocks << std::endl;
+  TensorVlasovSlab slab(problem, vertices);
+  slab.setFields(E, B);
+  std::cout << "replay: field ranks " << slab.fieldRanks()[0] << "," << slab.fieldRanks()[1] << std::endl;
+  slab.setInflowDensity(n);
+  if (hasInitial) slab.setInitialLoad(load);
+  if (blocks > 0 && !std::getenv("PLANAR_MITL_REPLAY_COLD")) slab.setIterate(iterate);
+  if (const char *t = std::getenv("PLANAR_MITL_REPLAY_AMEN_TOL")) slab.setSolveTolerances(std::atof(t), 0.1 * std::atof(t));
+  slab.solve();
+  const auto &en = slab.energy();
+  std::cout << std::setprecision(6) << "replay result: |r~|/|c~| " << en.residual << " eta_rel " << slab.relativeEta() << " e_s/eta "
+            << (en.eta > 0 ? en.es / en.eta : -1.0) << " healthy " << slab.healthy() << std::endl;
+  return 0;
+}
 } // namespace
 
 int main(int argc, char **argv)
@@ -361,7 +410,7 @@ int main(int argc, char **argv)
   Kokkos::initialize(argc, argv);
   boba::init();
   int status = 0;
-  try { status = std::getenv("PLANAR_MITL_SLAB_TEST") ? runSlabTest(argc, argv) : PlanarMITL::comparisonRequested(argc, argv) ? runTensorComparison(argc, argv) : run(argc, argv); }
+  try { status = std::getenv("PLANAR_MITL_SLAB_REPLAY") ? runSlabReplay(argc, argv) : std::getenv("PLANAR_MITL_SLAB_TEST") ? runSlabTest(argc, argv) : PlanarMITL::comparisonRequested(argc, argv) ? runTensorComparison(argc, argv) : run(argc, argv); }
   catch (const std::exception &error) { std::cerr << "PlanarMITLBobaDriver: " << error.what() << '\n'; status = 1; }
   boba::finalize();
   Camellia::finalize(false);

@@ -12,11 +12,53 @@
 // u_x < 0, anode u_x > 0); zero on the velocity-box faces (f ~ 0 there).
 #include "TensorComparison.hpp"
 
+#include <cstdint>
+#include <cstdio>
+#include <fstream>
+
 namespace PlanarMITLBoba
 {
 namespace SlabDetail
 {
 using Mat = Eigen::MatrixXd;
+// binary I/O for the replay dumps: matrices (rows, cols, column-major data) and TT vectors (per core r0, n, r1, data)
+inline void writeMatrix(std::ostream &o, const Mat &M)
+{
+  const std::int64_t rc[2] = {M.rows(), M.cols()}; o.write(reinterpret_cast<const char *>(rc), sizeof(rc));
+  o.write(reinterpret_cast<const char *>(M.data()), std::streamsize(M.size() * sizeof(double)));
+}
+inline Mat readMatrix(std::istream &in)
+{
+  std::int64_t rc[2]; in.read(reinterpret_cast<char *>(rc), sizeof(rc));
+  Mat M(rc[0], rc[1]); in.read(reinterpret_cast<char *>(M.data()), std::streamsize(M.size() * sizeof(double))); return M;
+}
+inline void writeTT(std::ostream &o, const TTVector &v)
+{
+  for (size_t d = 0; d < 4; ++d)
+  {
+    const auto &c = v.cores[d]; const std::int64_t s[3] = {std::int64_t(c.sizes(0)), std::int64_t(c.sizes(1)), std::int64_t(c.sizes(2))};
+    o.write(reinterpret_cast<const char *>(s), sizeof(s));
+    o.write(reinterpret_cast<const char *>(c.data()), std::streamsize(s[0] * s[1] * s[2] * sizeof(double)));
+  }
+}
+inline TTVector readTT(std::istream &in)
+{
+  std::array<std::array<std::int64_t, 3>, 4> s; std::vector<std::vector<double>> data(4);
+  for (size_t d = 0; d < 4; ++d)
+  {
+    in.read(reinterpret_cast<char *>(s[d].data()), sizeof(s[d]));
+    data[d].resize(size_t(s[d][0] * s[d][1] * s[d][2]));
+    in.read(reinterpret_cast<char *>(data[d].data()), std::streamsize(data[d].size() * sizeof(double)));
+  }
+  Sizes n; for (size_t d = 0; d < 4; ++d) n[d] = size_t(s[d][1]);
+  TTVector v(n);
+  for (size_t d = 0; d < 4; ++d)
+  {
+    v.cores[d].resize({size_t(s[d][0]), size_t(s[d][1]), size_t(s[d][2])});
+    std::copy(data[d].begin(), data[d].end(), v.cores[d].data());
+  }
+  return v;
+}
 /// core d of a TT vector as the (r0 * n) x r1 matrix (r0 fastest)
 inline Mat coreMatrix(const TTVector &v, size_t d)
 {
@@ -120,6 +162,25 @@ public:
     _hasInitial = true;
   }
   void setInitialTrace(const TensorVlasovSlab &previous) { setInitialTrace(previous.finalTrace(), previous.finalFace()); }
+  /// replay: the t = t_n load directly (as built by setInitialTrace)
+  void setInitialLoad(const TTVector &load) { _initialLoad = load; _hasInitial = true; }
+  /// replay: the warm-start iterate
+  void setIterate(const BlockVector &y) { _iterate = y; }
+  /// write everything the next solve depends on (besides the TT settings): vertices, the fields as set (E, B grids:
+  /// pass them), inflow density, the t = t_n load, the warm-start iterate
+  void dump(const std::string &dir, const Mat &E, const Mat &B, const std::string &meta) const
+  {
+    std::ofstream o(dir + "/slab.bin", std::ios::binary);
+    for (const auto &a : _axes) { Eigen::VectorXd v = Eigen::Map<const Eigen::VectorXd>(a.vertices.data(), Eigen::Index(a.vertices.size())); SlabDetail::writeMatrix(o, v); }
+    SlabDetail::writeMatrix(o, E); SlabDetail::writeMatrix(o, B);
+    const double n = _inflowDensity; o.write(reinterpret_cast<const char *>(&n), sizeof(n));
+    const std::int64_t hasInitial = _hasInitial ? 1 : 0; o.write(reinterpret_cast<const char *>(&hasInitial), sizeof(hasInitial));
+    if (_hasInitial) SlabDetail::writeTT(o, _initialLoad);
+    const std::int64_t blocks = std::int64_t(_iterate.block_size); o.write(reinterpret_cast<const char *>(&blocks), sizeof(blocks));
+    for (size_t b = 0; b < _iterate.block_size; ++b) SlabDetail::writeTT(o, _iterate(b));
+    std::ofstream(dir + "/meta.txt") << meta;
+    std::cout << "tt_slab: dumped the next solve's inputs to " << dir << std::endl;
+  }
   /// start this slab's first solve from the previous slab's iterate (same mesh: same block sizes)
   void warmStartFrom(const TensorVlasovSlab &previous) { _iterate = previous._iterate; }
   /// share the field-independent trace-trace blocks of S~ (ExplicitSchurOptions::sCache) with other slabs
