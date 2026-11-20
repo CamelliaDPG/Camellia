@@ -756,10 +756,19 @@ inline Eigen::MatrixXd kroneckerApply(const std::array<Eigen::MatrixXd, 4> &A, E
 ///   G_K^{-1} = prod_e (2/h_e) V (x4) diag(1 / (alpha_K + sum_d s_d(K)^2 (2/h_d)^2 lambda_{d, b_d})) V^T (x4),
 /// so the element inverse is a diagonal in a basis shared by all elements: no factors are stored, and G_K depends on the
 /// element only through its widths and velocity cell (never on the fields).  Element classes as for the structured G^-1.
+/// Marching norm (TestNormWeight::outflowTheta): the t and x 1D factors are K^ + theta/2 E_+ (outflow at the upper end);
+/// on u_x < 0 cells the x outflow face is the lower end, whose factor R (K^ + theta/2 E_+) R^T is diagonalized by the
+/// reflected basis V_- = R^T V (same eigenvalues; R the reflection of the 1D test basis, phi(-xi) = R phi(xi)), so
+/// G_K^{-1} = (R^T (x) I) [shared-basis inverse] (R (x) I) there: Vm / VTm, and reflect[v] per class.
 struct SeparableGramInverseData
 {
   std::array<Eigen::MatrixXd, 4> V, VT;
+  std::array<Eigen::MatrixXd, 4> Vm, VTm;  // V, VT with the x factor reflected (used where reflect[v])
+  Eigen::MatrixXd Rx;                      // reflection of the x test basis (reference cell)
+  std::vector<char> reflect;               // per class
   std::vector<Eigen::VectorXd> diagonal;   // per class v = c + nClass (i + n_ux j): prod(2/h) / (alpha_K + sum ...)
+  const std::array<Eigen::MatrixXd, 4> &VTof(size_t v) const { return !reflect.empty() && reflect[v] ? VTm : VT; }
+  const std::array<Eigen::MatrixXd, 4> &Vof(size_t v) const { return !reflect.empty() && reflect[v] ? Vm : V; }
 };
 
 inline std::shared_ptr<SeparableGramInverseData> separableGramInverseData(const std::vector<Axis> &axes, const std::array<size_t, 4> &cells,
@@ -782,10 +791,36 @@ inline std::shared_ptr<SeparableGramInverseData> separableGramInverseData(const 
     const double dM = (refBlock(axes[d].test, last, -1.0) - Mref).norm() / Mref.norm();
     const double dK = (refBlock(axes[d].derivative, last, 1.0) - Kref).norm() / Kref.norm();
     if (dM > 1e-10 || dK > 1e-10) throw std::runtime_error("separable G^-1: reference 1D matrices differ between cells");
-    Eigen::GeneralizedSelfAdjointEigenSolver<Eigen::MatrixXd> ges(0.5 * (Kref + Kref.transpose()), 0.5 * (Mref + Mref.transpose()));
+    Eigen::MatrixXd A = Kref;
+    if (norm.marching() && d < 2)
+    {
+      const Eigen::VectorXd phi = axes[d].upperEnd.tail(n);   // reference values at xi = +1
+      A += 0.5 * norm.outflowTheta * phi * phi.transpose();
+    }
+    Eigen::GeneralizedSelfAdjointEigenSolver<Eigen::MatrixXd> ges(0.5 * (A + A.transpose()), 0.5 * (Mref + Mref.transpose()));
     if (ges.info() != Eigen::Success) throw std::runtime_error("separable G^-1: generalized eigenproblem failed");
     data->V[d] = ges.eigenvectors(); data->VT[d] = data->V[d].transpose(); lambda[d] = ges.eigenvalues();
+    if (norm.marching() && d == 0)
+    {
+      // R = (int phi(-xi) phi(xi)^T) M^-1, by the (symmetric) cell-0 quadrature: phi(-q_k) = phi(q_{nq-1-k})
+      const Eigen::MatrixXd P = axes[0].test.block(0, 0, nq, n), Prev = P.colwise().reverse();
+      const Eigen::VectorXd q = axes[0].points.head(nq), w = axes[0].weights.head(nq);
+      const double mid = 0.5 * (axes[0].vertices[0] + axes[0].vertices[1]);
+      if ((q + q.reverse() - Eigen::VectorXd::Constant(nq, 2.0 * mid)).norm() > 1e-12 * (1.0 + std::abs(mid)) ||
+          (w - w.reverse()).norm() > 1e-12 * w.norm())
+        throw std::runtime_error("marching test norm: the 1D quadrature is not symmetric");
+      const Eigen::MatrixXd Mphys = P.transpose() * w.asDiagonal() * P;
+      data->Rx = (Prev.transpose() * w.asDiagonal() * P) * Mphys.inverse();
+      if ((data->Rx * data->Rx - Eigen::MatrixXd::Identity(n, n)).norm() > 1e-8 * std::sqrt(double(n)))
+        throw std::runtime_error("marching test norm: the x test basis is not closed under reflection");
+    }
   }
+  data->Vm = data->V; data->VTm = data->VT;
+  if (norm.marching())
+  {
+    data->Vm[0] = data->Rx.transpose() * data->V[0]; data->VTm[0] = data->Vm[0].transpose();
+  }
+  const std::vector<int> uxSign = norm.marching() ? uxCellSigns(axes[2].vertices) : std::vector<int>(cells[2], 1);
   Eigen::MatrixXd vmax2; vxMaxSquaredTerms(axes, norm.c, &vmax2);
   const size_t nloc = nb[0] * nb[1] * nb[2] * nb[3];
   for (size_t j = 0; j < cells[3]; ++j)
@@ -795,8 +830,9 @@ inline std::shared_ptr<SeparableGramInverseData> separableGramInverseData(const 
         const std::array<double, 4> h{width(0, ec.representative[c]), width(1, 0), width(2, i), width(3, j)};
         const std::array<double, 4> s2{vmax2(i, j), 1.0, std::pow(norm.accelerationBounds[0], 2), std::pow(norm.accelerationBounds[1], 2)};
         double aK = norm.alpha;
+        const double m = norm.marching() ? 0.0 : 1.0;   // marching: the x and t parts moved to the outflow faces
         if (norm.transportScale > 0)
-          aK += norm.transportScale * (s2[0] / (h[0] * h[0]) + 1.0 / (h[1] * h[1]) + s2[2] / (h[2] * h[2]) + s2[3] / (h[3] * h[3]));
+          aK += norm.transportScale * (m * s2[0] / (h[0] * h[0]) + m / (h[1] * h[1]) + s2[2] / (h[2] * h[2]) + s2[3] / (h[3] * h[3]));
         else if (norm.meshScale > 0) aK = std::max(norm.alpha, norm.meshScale / (h[0] * h[0]));
         const double jac = 16.0 / (h[0] * h[1] * h[2] * h[3]);
         Eigen::VectorXd dgl(nloc);
@@ -810,15 +846,16 @@ inline std::shared_ptr<SeparableGramInverseData> separableGramInverseData(const 
                 dgl(b0 + nb[0] * (b1 + nb[1] * (b2 + nb[2] * b3))) = jac / denominator;
               }
         data->diagonal.push_back(dgl);
+        data->reflect.push_back(uxSign[i] < 0 ? 1 : 0);
       }
   return data;
 }
 
 inline Eigen::MatrixXd separableGramSolve(const SeparableGramInverseData &data, size_t v, const Eigen::MatrixXd &rhs)
 {
-  Eigen::MatrixXd w = kroneckerApply(data.VT, rhs);
+  Eigen::MatrixXd w = kroneckerApply(data.VTof(v), rhs);
   w.array().colwise() *= data.diagonal[v].array();
-  return kroneckerApply(data.V, w);
+  return kroneckerApply(data.Vof(v), w);
 }
 
 inline StructuredLocalOperator separableGramInverse(std::shared_ptr<SeparableGramInverseData> data, const std::array<size_t, 4> &cells,

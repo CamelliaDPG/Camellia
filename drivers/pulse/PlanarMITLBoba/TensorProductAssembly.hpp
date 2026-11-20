@@ -321,7 +321,28 @@ struct TestNormWeight
   /// N5: direction-separable graph norm alpha_K |w|^2 + sum_d s_d(K)^2 |d_d w|^2, s = (v_x,max(K), 1, a_x, a_z) (the
   /// acceleration bounds), instead of |beta.grad w|^2 (Camellia --separableGraphTestNorm).  Field-independent.
   bool separable = false;
+  /// Variant A of the marching-compatible separable norm (agent-notes-uur/review-marching-compatible-separable-norm.md):
+  /// theta > 0 replaces the symmetric C (v_x,max/h_x)^2 and C/h_t^2 parts of alpha_K by outflow-face terms
+  /// mu_d int_{F+_d} w^2 in t (upper face) and x (upper face for u_x > 0, lower for u_x < 0), mu_d = theta s_d^2 / h_d.
+  /// Then the 1D factor in direction d is s_d^2 (2/h_d) (K^ + theta/2 E+-) for every cell, so the fast-diagonalization
+  /// eigenbasis stays shared (u_x < 0 cells: reflected).  theta = C matches the replaced terms' constant-mode strength.
+  double outflowTheta = 0;
+  bool marching() const { return outflowTheta > 0.0; }
 };
+
+/// The sign of u_x on each u_x cell (+1 / -1); u_x = 0 must be a vertex.
+inline std::vector<int> uxCellSigns(const std::vector<double> &uxVertices)
+{
+  std::vector<int> sign;
+  for (size_t i = 0; i + 1 < uxVertices.size(); ++i)
+  {
+    const double a = uxVertices[i], b = uxVertices[i + 1];
+    if (a >= 0.0) sign.push_back(1);
+    else if (b <= 0.0) sign.push_back(-1);
+    else throw std::invalid_argument("marching test norm: u_x = 0 must be a mesh vertex");
+  }
+  return sign;
+}
 
 /// v_x,max(K)^2 over the (u_x cell, u_z cell) pairs, split exactly as sum_k left_k(i) right_k(j) by an SVD.
 inline std::vector<std::pair<std::vector<double>, std::vector<double>>> vxMaxSquaredTerms(const std::vector<Axis> &axes, double c,
@@ -404,7 +425,7 @@ inline std::vector<std::array<Eigen::VectorXd, 4>> testNormWeightTerms(const std
   {
     const double C = norm.transportScale;
     terms.push_back(ones); terms.back()[0] *= norm.alpha;
-    terms.push_back(ones); terms.back()[1] = inverseSquares(1, C);
+    if (!norm.marching()) { terms.push_back(ones); terms.back()[1] = inverseSquares(1, C); }
     for (int u = 0; u < 2; ++u)
     {
       const double a = norm.accelerationBounds[u];
@@ -416,6 +437,7 @@ inline std::vector<std::array<Eigen::VectorXd, 4>> testNormWeightTerms(const std
     Eigen::MatrixXd vmax2;
     for (const auto &lr : vxMaxSquaredTerms(axes, norm.c, &vmax2))
     {
+      if (norm.marching()) continue;   // moved to the x outflow faces (outflowFaceGram)
       terms.push_back(ones);
       terms.back()[0] = inverseSquares(0, C);
       terms.back()[2] = cellValues(axes[2], lr.first);
@@ -427,7 +449,8 @@ inline std::vector<std::array<Eigen::VectorXd, 4>> testNormWeightTerms(const std
         for (size_t i = 0; i < nux; ++i)
           for (size_t j = 0; j < nuz; ++j)
           {
-            const double w = norm.alpha + C * (vmax2(i, j) / std::pow(widths[0][ix], 2) + 1.0 / std::pow(widths[1][it], 2) +
+            const double m = norm.marching() ? 0.0 : 1.0;
+            const double w = norm.alpha + C * (m * vmax2(i, j) / std::pow(widths[0][ix], 2) + m / std::pow(widths[1][it], 2) +
                              std::pow(norm.accelerationBounds[0] / widths[2][i], 2) +
                              std::pow(norm.accelerationBounds[1] / widths[3][j], 2));
             lo = std::min(lo, w); hi = std::max(hi, w);
@@ -483,6 +506,58 @@ inline TTMatrix separableStiffness(const std::vector<Axis> &axes, const TestNorm
     if (first) { sum = t; first = false; } else { sum += t; DpgBoba::round(sum, tolerance); }
   }
   return sum;
+}
+
+/// The outflow-face terms of the marching norm (TestNormWeight::outflowTheta) as a TT matrix on the test space:
+/// t: sum over t cells of (theta / h_t) phi(+1) phi(+1)^T, physical test mass in the other slots;
+/// x: (theta v_x,max(K)^2 / h_x) phi(+-1) phi(+-1)^T with the side from sign(u_x) of K's u_x cell (v_x,max^2 split by SVD).
+inline TTMatrix outflowFaceGram(const std::vector<Axis> &axes, const TestNormWeight &norm, double tolerance)
+{
+  std::array<Eigen::MatrixXd, 4> mass;
+  std::array<size_t, 4> cells, nb;
+  for (size_t d = 0; d < 4; ++d)
+  {
+    mass[d] = axes[d].test.transpose() * axes[d].weights.asDiagonal() * axes[d].test;
+    cells[d] = axes[d].vertices.size() - 1; nb[d] = size_t(axes[d].test.cols()) / cells[d];
+  }
+  // endpoint mass on each cell, weighted per cell; side +1: upper end, -1: lower end
+  auto endpoint = [&](size_t d, const std::vector<double> &weight, const std::vector<int> &side) {
+    const Eigen::VectorXd lo = axes[d].lowerEnd.head(nb[d]), hi = axes[d].upperEnd.tail(nb[d]);
+    Eigen::MatrixXd E = Eigen::MatrixXd::Zero(cells[d] * nb[d], cells[d] * nb[d]);
+    for (size_t c = 0; c < cells[d]; ++c)
+    {
+      const Eigen::VectorXd &phi = side[c] > 0 ? hi : lo;
+      E.block(c * nb[d], c * nb[d], nb[d], nb[d]) = weight[c] * phi * phi.transpose();
+    }
+    return E;
+  };
+  auto width = [&](size_t d, size_t c) { return axes[d].vertices[c + 1] - axes[d].vertices[c]; };
+  auto make = [&](const std::array<Eigen::MatrixXd, 4> &f) {
+    boba::Array<host_matrix, 4> factors; for (size_t d = 0; d < 4; ++d) factors[d] = hostMatrix(f[d]);
+    return boba::make_ttm_from_matrices<4, host_space, double>(factors);
+  };
+  // t
+  std::vector<double> wt; for (size_t c = 0; c < cells[1]; ++c) wt.push_back(norm.outflowTheta / width(1, c));
+  auto f = mass; f[1] = endpoint(1, wt, std::vector<int>(cells[1], 1));
+  TTMatrix G = make(f);
+  // x: for each u_x sign and each SVD term of v_x,max^2 (u_x cell i, u_z cell j)
+  const auto sign = uxCellSigns(axes[2].vertices);
+  std::vector<double> wx; for (size_t c = 0; c < cells[0]; ++c) wx.push_back(norm.outflowTheta / width(0, c));
+  for (int s : {1, -1})
+  {
+    const Eigen::MatrixXd Ex = endpoint(0, wx, std::vector<int>(cells[0], s));
+    for (const auto &lr : vxMaxSquaredTerms(axes, norm.c))
+    {
+      auto g = mass; g[0] = Ex;
+      Eigen::VectorXd ux = Eigen::VectorXd::Zero(axes[2].points.size()), uz = cellValues(axes[3], lr.second);
+      const size_t nq2 = axes[2].points.size() / cells[2];
+      for (size_t i = 0; i < cells[2]; ++i) if (sign[i] == s) ux.segment(i * nq2, nq2).setConstant(lr.first[i]);
+      g[2] = axes[2].test.transpose() * (axes[2].weights.array() * ux.array()).matrix().asDiagonal() * axes[2].test;
+      g[3] = axes[3].test.transpose() * (axes[3].weights.array() * uz.array()).matrix().asDiagonal() * axes[3].test;
+      G += make(g); DpgBoba::round(G, tolerance);
+    }
+  }
+  return G;
 }
 
 inline System assemble(const std::vector<Axis> &axes, const LorentzFactors &h,
@@ -550,7 +625,7 @@ inline System assemble(const std::vector<Axis> &axes, const LorentzFactors &h,
     }
     DpgBoba::round(transport, tolerance);
   }
-  if (norm.separable) gram = mass + separableStiffness(axes, norm, tolerance);
+  if (norm.separable) { gram = mass + separableStiffness(axes, norm, tolerance); if (norm.marching()) gram += outflowFaceGram(axes, norm, tolerance); }
   else gram = transport.transpose() * transport + mass;
   DpgBoba::round(gram, tolerance);
   volume = -1.0 * (transport.transpose() * fieldValues);

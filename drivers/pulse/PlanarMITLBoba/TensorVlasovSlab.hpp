@@ -113,7 +113,7 @@ public:
     _axes[1].freeUpperFace();   // t = T: the outflow face whose trace is the next slab's initial data
     _h = std::make_unique<LorentzFactors>(_axes[2], _axes[3], problem.c, problem.coefficientTolerance);
     _norm.alpha = problem.alpha; _norm.meshScale = problem.alphaMeshScale; _norm.transportScale = problem.alphaTransportScale;
-    _norm.c = problem.c; _norm.accelerationBounds = problem.accelerationBoundValues(); _norm.separable = problem.separableTestNorm;
+    _norm.c = problem.c; _norm.accelerationBounds = problem.accelerationBoundValues(); _norm.separable = problem.separableTestNorm; _norm.outflowTheta = problem.outflowTestNormTheta;
     _problem.Ex = 1.0; _problem.By = 1.0;   // the profile carries the fields
     _fields.x0 = vertices[0].front(); _fields.x1 = vertices[0].back();
     _fields.t0 = vertices[1].front(); _fields.t1 = vertices[1].back();
@@ -222,7 +222,13 @@ public:
     auto system = assemble(_axes, *_h, _problem.qOverM, _problem.Ex, _problem.By, _norm, _problem.svdTolerance,
                            OutflowFaces{freeOutflow, freeOutflow}, needOperators);
     auto rhs = inflowRHS(system, _axes, *_h, _problem);
-    if (_hasInitial) { rhs(0) += _initialLoad; DpgBoba::round(rhs(0), _problem.svdTolerance); }
+    if (_hasInitial)
+    {
+      for (size_t d = 0; d < 4; ++d)
+        if (_initialLoad.sizes()[d] != rhs(0).sizes()[d])
+          throw std::invalid_argument("TensorVlasovSlab: the t = t_n load's test space differs from this slab's (dp changed?)");
+      rhs(0) += _initialLoad; DpgBoba::round(rhs(0), _problem.svdTolerance);
+    }
     _names = system.names;
     auto ex = explicitSchurOptions(_problem);
     ex.solver = "amen";

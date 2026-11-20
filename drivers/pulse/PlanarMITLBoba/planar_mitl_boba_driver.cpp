@@ -388,7 +388,38 @@ int runSlabReplay(int argc, char **argv)
   slab.setFields(E, B);
   std::cout << "replay: field ranks " << slab.fieldRanks()[0] << "," << slab.fieldRanks()[1] << std::endl;
   slab.setInflowDensity(n);
-  if (hasInitial) slab.setInitialLoad(load);
+  if (hasInitial)
+  {
+    const auto &ax = slab.axes();
+    bool same = true; for (size_t d = 0; d < 4; ++d) same = same && Eigen::Index(load.sizes()[d]) == ax[d].test.cols();
+    if (same) slab.setInitialLoad(load);
+    else
+    {
+      // the load is a test-space vector of the dump's dp: recover the t = t_n trace (each factor of the load map has full
+      // column rank) with that dp's 1D factors, then rebuild the load in this run's test space (setInitialTrace)
+      int dumpDp = -1;
+      {
+        std::ifstream meta(dir + "/meta.txt"); std::string line;
+        while (std::getline(meta, line))
+        {
+          const auto at = line.find("--dp=");
+          if (line.rfind("ttArgs", 0) == 0 && at != std::string::npos) dumpDp = std::atoi(line.c_str() + at + 5);
+        }
+      }
+      if (dumpDp < 0) throw std::runtime_error("replay: load size differs and meta.txt has no --dp");
+      boba::Array<host_matrix, 4> pinv;
+      for (size_t d = 0; d < 4; ++d)
+      {
+        const Axis old(ax[d].vertices, problem.p, dumpDp, problem.quadratureDegree);
+        Eigen::MatrixXd m = d == 1 ? Eigen::MatrixXd(old.lowerEnd) : Eigen::MatrixXd(old.test.transpose() * old.weights.asDiagonal() * old.trace);
+        if (m.rows() != Eigen::Index(load.sizes()[d])) throw std::runtime_error("replay: dump dp does not match the load size");
+        pinv[d] = hostMatrix(m.completeOrthogonalDecomposition().pseudoInverse());
+      }
+      TTVector flux = boba::make_ttm_from_matrices<4, host_space, double>(pinv) * load;
+      slab.setInitialTrace(flux, 0);
+      std::cout << "replay: initial load rebuilt from dp=" << dumpDp << " (trace recovered by per-direction pseudo-inverse)" << std::endl;
+    }
+  }
   if (blocks > 0 && !std::getenv("PLANAR_MITL_REPLAY_COLD")) slab.setIterate(iterate);
   if (const char *t = std::getenv("PLANAR_MITL_REPLAY_AMEN_TOL")) slab.setSolveTolerances(std::atof(t), 0.1 * std::atof(t));
   slab.solve();

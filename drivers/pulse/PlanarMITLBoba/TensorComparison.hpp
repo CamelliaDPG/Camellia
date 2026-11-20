@@ -331,6 +331,8 @@ inline ExplicitSchurOptions explicitSchurOptions(const PlanarMITL::ComparisonPro
   // PLANAR_MITL_AMEN_SITE_SHIFT=sigma: solve the site systems of (S~ + sigma I) (SPD if sigma exceeds S~'s compression
   // error); the exact residual and the correction passes refine toward S~ y = c~
   if (const char *e = std::getenv("PLANAR_MITL_AMEN_SITE_SHIFT")) ex.amen.siteShift = std::atof(e);
+  // PLANAR_MITL_TT_OUTER_FCG=1: the correction passes as an outer flexible CG (ExplicitSchurOptions::outerFCG)
+  ex.outerFCG = std::getenv("PLANAR_MITL_TT_OUTER_FCG") != nullptr;
   // |r~| floors near the S~ TT tolerance times a conditioning factor (level 2: ~2e-3 at sTol 1e-4), so stop on stagnation
   if (problem.amenStagnation >= 0) ex.amen.stagnationReduction = problem.amenStagnation;
   if (ex.amen.stagnationReduction < 0) ex.amen.stagnationReduction = 0.1;
@@ -355,7 +357,7 @@ inline int runTensorComparison(int argc, char **argv)
   LorentzFactors h(axes[2],axes[3],problem.c,problem.coefficientTolerance);
   TestNormWeight norm;
   norm.alpha = problem.alpha; norm.meshScale = problem.alphaMeshScale; norm.transportScale = problem.alphaTransportScale;
-  norm.c = problem.c; norm.accelerationBounds = problem.accelerationBoundValues(); norm.separable = problem.separableTestNorm;
+  norm.c = problem.c; norm.accelerationBounds = problem.accelerationBoundValues(); norm.separable = problem.separableTestNorm; norm.outflowTheta = problem.outflowTestNormTheta;
   {
     auto &profile = fieldProfile();
     profile.variation = problem.fieldVariation;
@@ -397,6 +399,16 @@ inline int runTensorComparison(int argc, char **argv)
                          OutflowFaces{problem.freeOutflowX, problem.freeOutflowX});
   auto rhs = problem.mitlInflow ? inflowRHS(system,axes,h,problem) : comparisonRHS(system,axes,h,problem);
   const double assemblySeconds = elapsed(start);
+  if (std::getenv("PLANAR_MITL_OPERATOR_RANKS"))
+  {
+    // diagnostic: TT ranks of the assembled operators (row 0: G for block 0, B for the trial blocks) and of the load
+    for (size_t b = 0; b < system.names.size(); ++b)
+      std::cout << "operator_ranks block=" << (b == 0 ? std::string("G") : "B_" + system.names[b]) << " cols=" << system.sizes[b]
+                << " ranks=" << system.matrix({0, b}).ranks_string() << std::endl;
+    std::cout << "operator_ranks rows=" << system.sizes[0] << " load ranks=" << rhs(0).ranks_string() << " assembly " << assemblySeconds
+              << " s" << std::endl;
+    std::exit(0);
+  }
   if (std::getenv("PLANAR_MITL_G8_RANKS"))
   {
     reportCellsFirstGramRanks(axes, h, problem.qOverM, problem.Ex, problem.By, norm, system.names);

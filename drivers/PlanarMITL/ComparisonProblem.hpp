@@ -32,6 +32,7 @@ struct ComparisonProblem
   int quadratureDegree = 20, sampleDegree = 10;
   double beta0 = 0, betaMax = 0.5, c = 1, qOverM = -1, Ex = -1, By = 0.5;
   double xWidth = 1, tWidth = 1, alpha = 1, alphaMeshScale = 0, alphaTransportScale = 0;
+  double outflowTestNormTheta = 0;   // marching-compatible separable norm, variant A (TT side only)
   std::string accelerationBounds = "auto";
   // (x, t)-varying prescribed fields (both backends; PlanarMITLBoba::FieldProfile): E_x = Ex (1 + v cos(pi x/L)) (1 + v t/T),
   // B_y = By (1 + v (2x/L - 1)) (1 - 0.6 v t/T); 0: constant
@@ -111,6 +112,9 @@ struct ComparisonProblem
     cmd.setOption("separableTestNorm", "graphTestNorm", &separableTestNorm,
                   "Separable graph norm (graph-oplus) alpha_K |w|^2 + sum_d s_d^2 |d_d w|^2, s = (v_x,max, 1, a_x, a_z) "
                   "(the acceleration bounds; needs alphaTransportScale)");
+    cmd.setOption("outflowTestNormTheta", &outflowTestNormTheta,
+                  "If positive (separable norm only): variant A of the marching-compatible norm -- the C (v_x,max/h_x)^2 "
+                  "and C/h_t^2 parts of alpha_K become outflow-face terms theta s_d^2/h_d int_{F+} w^2 in x and t");
     cmd.setOption("tolerance", &tolerance); cmd.setOption("svdTolerance", &svdTolerance);
     cmd.setOption("coefficientTolerance", &coefficientTolerance);
     cmd.setOption("maxSweeps", &maxSweeps); cmd.setOption("kickrank", &kickrank);
@@ -212,7 +216,8 @@ struct ComparisonProblem
         !(xWidth > 0) || !(tWidth > 0) || !(alpha > 0) || (alphaMeshScale > 0 && alphaTransportScale > 0) ||
         quadratureDegree < 2*(p+dp) || sampleDegree < 2*std::max(2,p-1) ||
         !(tolerance > 0) || !(svdTolerance > 0) || !(coefficientTolerance > 0) ||
-        fieldVariation < 0 || fieldVariation >= 1 || (separableTestNorm && !(alphaTransportScale > 0)))
+        fieldVariation < 0 || fieldVariation >= 1 || (separableTestNorm && !(alphaTransportScale > 0)) ||
+        outflowTestNormTheta < 0 || (outflowTestNormTheta > 0 && !separableTestNorm))
       throw std::invalid_argument("Invalid comparison parameters or underintegrated mass/error quadrature");
     return 0;
   }
@@ -307,7 +312,7 @@ struct ComparisonProblem
             {"graded_velocity",double(gradedVelocity)},{"uniform_refinements",double(uniformRefinements)},{"p",p},{"dp",dp},
             {"quadrature_degree",quadratureDegree},{"sample_degree",sampleDegree},
             {"beta0",beta0},{"betaMax",betaMax},{"c",c},{"q_over_m",qOverM},
-            {"Ex",Ex},{"By",By},{"x_width",xWidth},{"t_width",tWidth},{"alpha",alpha},{"alpha_mesh_scale",alphaMeshScale},{"alpha_transport_scale",alphaTransportScale},{"field_variation",fieldVariation},{"conventional_serendipity",double(conventionalSerendipity)},{"mitl_inflow",double(mitlInflow)},{"inflow_density",inflowDensity},{"inflow_u0",inflowU0},{"inflow_sigma",inflowSigma},{"separable_test_norm",double(separableTestNorm)},
+            {"Ex",Ex},{"By",By},{"x_width",xWidth},{"t_width",tWidth},{"alpha",alpha},{"alpha_mesh_scale",alphaMeshScale},{"alpha_transport_scale",alphaTransportScale},{"field_variation",fieldVariation},{"conventional_serendipity",double(conventionalSerendipity)},{"mitl_inflow",double(mitlInflow)},{"inflow_density",inflowDensity},{"inflow_u0",inflowU0},{"inflow_sigma",inflowSigma},{"separable_test_norm",double(separableTestNorm)},{"outflow_test_norm_theta",outflowTestNormTheta},
             {"target",tolerance},{"svd_tolerance",svdTolerance},{"coefficient_tolerance",coefficientTolerance},
             {"max_sweeps",maxSweeps},{"kickrank",kickrank},{"max_rank",maxRank},
             {"local_solver",localSolver},{"local_tolerance",localTolerance},{"max_local_iterations",maxLocalIterations},{"split_modes",double(splitModes)},{"split_x",double(splitX)},{"inf_sup_enrichment",double(infSupEnrichment)},{"riesz_svd_tolerance",rieszSvdTolerance}};
