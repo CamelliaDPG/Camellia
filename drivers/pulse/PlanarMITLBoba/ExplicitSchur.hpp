@@ -85,6 +85,10 @@ struct ExplicitSchurOptions
     std::string key;
     std::map<std::pair<size_t, size_t>, TTMatrix> blocks;                                   // dense and tt builds
     std::map<std::pair<size_t, size_t>, std::vector<boba::CoreSliceSparsity<double>>> packed; // tt build, packed S
+    // the randomized rounding's sketch size per block pair, as grown by the adaptive sketch; reused as the starting
+    // size on later builds (substeps, slabs) so a saturating block is not built at every smaller size again.  Not reset
+    // with the key: the needed sketch depends on the ranks, which change slowly.
+    std::map<std::pair<size_t, size_t>, size_t> sketch;
   };
   std::shared_ptr<SCache> sCache;
   // > 0: a separate Lanczos run (from c~) for lambda_min/max at setup.  0 (default): the Ritz values come from the
@@ -1106,6 +1110,7 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
       // tolerance by 3x).  Adaptive: redo the block with a 1.5x larger sketch until every rank is below ell - margin.
       size_t ell = std::getenv("CAMELLIA_EXPLICIT_S_SKETCH") ? size_t(std::atoi(std::getenv("CAMELLIA_EXPLICIT_S_SKETCH"))) : 160;
       const size_t ellMax = std::getenv("CAMELLIA_EXPLICIT_S_SKETCH_MAX") ? size_t(std::atoi(std::getenv("CAMELLIA_EXPLICIT_S_SKETCH_MAX"))) : 2048;
+      if (opt.sCache) { const auto it = opt.sCache->sketch.find(pr); if (it != opt.sCache->sketch.end()) ell = std::max(ell, it->second); }
       auto sketchMargin = [](size_t l) { return std::max<size_t>(8, l / 10); };
       auto sketchSaturated = [&](const std::array<size_t, 4> &r) {
         for (size_t d = 1; d < 4; ++d) if (r[d] + sketchMargin(ell) >= ell) return true;   // r[d]: the bond entering core d
@@ -1131,6 +1136,7 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
         std::array<boba::CoreSliceSparsity<double>, 4> pc;
         do { pc = {}; randomizedTripleProduct(VB[a], Dc, VB[b], cells, nbT, blocks[a], blocks[b], 0.5 * opt.sTolerance, ell, nThreads, 7919u + unsigned(a * 31 + b), &zr, &pc); }
         while (growSketch(zr));
+        if (opt.sCache) opt.sCache->sketch[pr] = ell;
         double bytes = 0; std::ostringstream rk; rk << "( 1";
         for (size_t d = 0; d < 4; ++d) { bytes += double(pc[d].blocks.size()) * sizeof(double); rk << ", " << pc[d].ra2; }
         rk << " )";
@@ -1165,6 +1171,7 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
       if (std::getenv("CAMELLIA_EXPLICIT_S_ZIPUP")) cores = zipUpTripleProduct(VB[a], Dc, VB[b], cells, nbT, blocks[a], blocks[b], zTol, nThreads, &zr);
       else do { cores = randomizedTripleProduct(VB[a], Dc, VB[b], cells, nbT, blocks[a], blocks[b], 0.5 * opt.sTolerance, ell, nThreads, 7919u + unsigned(a * 31 + b), &zr); }
            while (growSketch(zr));
+      if (opt.sCache) opt.sCache->sketch[pr] = ell;
       TTMatrix M(rows, cols);
       for (size_t d = 0; d < 4; ++d)
       {
