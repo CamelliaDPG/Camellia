@@ -89,6 +89,9 @@ struct ExplicitSchurOptions
     // size on later builds (substeps, slabs) so a saturating block is not built at every smaller size again.  Not reset
     // with the key: the needed sketch depends on the ranks, which change slowly.
     std::map<std::pair<size_t, size_t>, size_t> sketch;
+    // the last correction-pass solution d (S~ d = r), a warm start for the next correction solve
+    // (PLANAR_MITL_TT_CORR_WARM): near the fixed point S~'s compression error, and so d, change little between substeps
+    std::shared_ptr<BlockVector> lastCorrection;
   };
   std::shared_ptr<SCache> sCache;
   // > 0: a separate Lanczos run (from c~) for lambda_min/max at setup.  0 (default): the Ritz values come from the
@@ -891,6 +894,34 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
       pf[a][d] = (-0.5 * (e.array() + mean / 4.0)).exp().matrix();
     }
   }
+  // CAMELLIA_EXPLICIT_S_SCALING_RATIO_TOL=<tol>: refine the rank-one scaling by a TT fit R_a of the O(1) ratio
+  // d^-1/2 / (rank-one scaling) at relative tolerance tol, so P_a = (rank-one) o R_a ~ d^-1/2 entrywise (11-21: at
+  // tol 0.1, ranks <= 6, ~95% of exact Jacobi's kappa reduction).  Off (R = 1) by default.
+  const double ratioTol = std::getenv("CAMELLIA_EXPLICIT_S_SCALING_RATIO_TOL") ? std::atof(std::getenv("CAMELLIA_EXPLICIT_S_SCALING_RATIO_TOL")) : 0.0;
+  std::vector<Eigen::VectorXd> rFull(nt);
+  std::vector<TTVector> rTT(nt);
+  if (ratioTol > 0)
+  {
+    const auto tr = clock::now(); std::ostringstream rk;
+    for (size_t a = 0; a < nt; ++a)
+    {
+      const auto &n = blocks[a].global;
+      Eigen::VectorXd q(Eigen::Index(fullSize[a]));
+      for (size_t g = 0; g < fullSize[a]; ++g)
+      {
+        size_t h = g; double pv = 1; for (size_t d = 0; d < 4; ++d) { pv *= pf[a][d](h % n[d]); h /= n[d]; }
+        const double dg = diag[a](Eigen::Index(g));
+        q(Eigen::Index(g)) = (dg > 0 && pv > 0) ? 1.0 / (pv * std::sqrt(dg)) : 1.0;
+      }
+      Sizes nn; for (size_t d = 0; d < 4; ++d) nn[d] = n[d];
+      rTT[a] = toTT(q, nn, ratioTol);
+      rFull[a] = toFull(rTT[a]);
+      rk << (a ? " " : "") << rTT[a].ranks_string() << " min|R| " << rFull[a].cwiseAbs().minCoeff();
+    }
+    std::cout << "explicit_S scaling ratio fit at " << ratioTol << ": " << rk.str() << " (" << seconds(tr) << " s)" << std::endl;
+  }
+  // the scaling's ratio factor at global (block-linear) index g of block a
+  auto rAt = [&](size_t a, long g) { return ratioTol > 0 && g >= 0 ? rFull[a](Eigen::Index(g)) : 1.0; };
   auto scaleMatrix = [&](const TTMatrix &M, size_t a, size_t b) {
     TTMatrix R = M;
     for (size_t d = 0; d < 4; ++d)
@@ -907,6 +938,11 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
     {
       auto v = y.cores[d].view(); const size_t r0 = y.cores[d].sizes(0), n = y.cores[d].sizes(1), r1 = y.cores[d].sizes(2);
       for (size_t r = 0; r < r1; ++r) for (size_t i = 0; i < n; ++i) for (size_t l = 0; l < r0; ++l) v({l, i, r}) *= pf[a][d](i);
+    }
+    if (ratioTol > 0)
+    {
+      Sizes nn; for (size_t d = 0; d < 4; ++d) nn[d] = y.sizes(d);
+      y = toTT(Eigen::VectorXd(toFull(y).cwiseProduct(rFull[a])), nn, 1e-12);
     }
     return y;
   };
@@ -939,7 +975,7 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
     std::ostringstream k; k << std::setprecision(17) << buildMode << (packedMode ? "+packed" : "") << '|' << opt.sTolerance << '|' << norm.alpha
                             << ',' << norm.meshScale << ',' << norm.transportScale << ',' << norm.c << ',' << norm.accelerationBounds[0]
                             << ',' << norm.accelerationBounds[1] << ",theta=" << norm.outflowTheta;
-    for (const char *e : {"CAMELLIA_EXPLICIT_S_DTOL", "CAMELLIA_EXPLICIT_S_BTOL", "CAMELLIA_EXPLICIT_S_ZTOL", "CAMELLIA_EXPLICIT_S_SKETCH", "CAMELLIA_EXPLICIT_S_ZIPUP", "CAMELLIA_EXPLICIT_S_SYMMETRIZE"})
+    for (const char *e : {"CAMELLIA_EXPLICIT_S_DTOL", "CAMELLIA_EXPLICIT_S_BTOL", "CAMELLIA_EXPLICIT_S_ZTOL", "CAMELLIA_EXPLICIT_S_SKETCH", "CAMELLIA_EXPLICIT_S_ZIPUP", "CAMELLIA_EXPLICIT_S_SYMMETRIZE", "CAMELLIA_EXPLICIT_S_SCALING_RATIO_TOL"})
       k << '|' << e << '=' << (std::getenv(e) ? std::getenv(e) : "");
     for (size_t b = 0; b < system.names.size(); ++b) { k << '|' << system.names[b]; for (size_t d = 0; d < 4; ++d) k << ',' << system.sizes[b][d]; }
     for (size_t d = 0; d < 4; ++d)
@@ -1012,6 +1048,20 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
         };
         TTMatrix Rop = ttm(fm); Rop += ttm(fp);
         Bm = Rop * Bm;
+      }
+      if (ratioTol > 0)
+      {
+        // the ratio factor of the scaling as a diagonal TT matrix on B's trial side (rank of R_a)
+        const auto &rv = rTT[a];
+        Sizes nn; for (size_t d = 0; d < 4; ++d) nn[d] = rv.sizes(d);
+        TTMatrix Rd(nn, nn);
+        for (size_t d = 0; d < 4; ++d)
+        {
+          const auto &c = rv.cores[d]; const size_t r0 = c.sizes(0), n = c.sizes(1), r1 = c.sizes(2);
+          Rd.cores[d].resize({r0, n, n, r1}); Rd.cores[d].fill_with_zeros(); auto v = Rd.cores[d].view(); auto w = c.const_view();
+          for (size_t r = 0; r < r1; ++r) for (size_t i = 0; i < n; ++i) for (size_t l = 0; l < r0; ++l) v({l, i, i, r}) = w({l, i, r});
+        }
+        Bm = Bm * Rd;
       }
       DpgBoba::round(Bm, bTol);  // B enters S linearly
       for (size_t d = 0; d < 4; ++d)
@@ -1295,9 +1345,9 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
         if (sel[a])
           for (size_t il = 0; il < blocks[a].localSize(); ++il)
           {
-            const auto i = localIndex(blocks[a].nLocal, il); double v = 1.0;
-            for (size_t d = 0; d < 4; ++d) { const long k = blocks[a].index(d, c[d], i[d], cells[d]); v = k < 0 ? 0.0 : v * pf[a][d](size_t(k)); }
-            pK(soff[a] + il) = v;
+            const auto i = localIndex(blocks[a].nLocal, il); double v = 1.0; long g = 0, stride = 1;
+            for (size_t d = 0; d < 4; ++d) { const long k = blocks[a].index(d, c[d], i[d], cells[d]); v = k < 0 ? 0.0 : v * pf[a][d](size_t(k)); g = k < 0 ? -1 : (g < 0 ? -1 : g + k * stride); stride *= long(blocks[a].global[d]); }
+            pK(soff[a] + il) = v != 0.0 ? v * rAt(a, g) : 0.0;
           }
       const Mat Z = sep->diagonal[classOf(c)].array().sqrt().matrix().asDiagonal() * VtB * pK.asDiagonal();
       tG += seconds(tq);
@@ -1379,9 +1429,9 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
         for (size_t q = 0; q < nt; ++q)
           for (size_t il = 0; il < blocks[q].localSize(); ++il)
           {
-            const auto i = localIndex(blocks[q].nLocal, il); double v = 1.0;
-            for (size_t d = 0; d < 4; ++d) { const long k = blocks[q].index(d, c[d], i[d], cells[d]); v = k < 0 ? 0.0 : v * pf[q][d](size_t(k)); }
-            pK(off[q] + il) = v;
+            const auto i = localIndex(blocks[q].nLocal, il); double v = 1.0; long g = 0, stride = 1;
+            for (size_t d = 0; d < 4; ++d) { const long k = blocks[q].index(d, c[d], i[d], cells[d]); v = k < 0 ? 0.0 : v * pf[q][d](size_t(k)); g = k < 0 ? -1 : (g < 0 ? -1 : g + k * stride); stride *= long(blocks[q].global[d]); }
+            pK(off[q] + il) = v != 0.0 ? v * rAt(q, g) : 0.0;
           }
         const Mat Z = sep->diagonal[classOf(c)].array().sqrt().matrix().asDiagonal() * elementBsel(c, allBlocks, true) * pK.asDiagonal();
         const size_t na = blocks[a].localSize(), nbl = blocks[b].localSize();
@@ -1428,9 +1478,9 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
         for (size_t il = 0; il < blocks[a].localSize(); ++il)
         {
           const auto i = localIndex(blocks[a].nLocal, il);
-          double pv = 1.0; bool interior = true;
-          for (size_t d = 0; d < 4; ++d) { const long k = blocks[a].index(d, c[d], i[d], cells[d]); if (k < 0) { interior = false; break; } pv *= pf[a][d](size_t(k)); }
-          pK(off[a] + il) = interior ? pv : 0.0;
+          double pv = 1.0; bool interior = true; long g = 0, stride = 1;
+          for (size_t d = 0; d < 4; ++d) { const long k = blocks[a].index(d, c[d], i[d], cells[d]); if (k < 0) { interior = false; break; } pv *= pf[a][d](size_t(k)); g += k * stride; stride *= long(blocks[a].global[d]); }
+          pK(off[a] + il) = interior ? pv * rAt(a, g) : 0.0;
         }
       const Mat SK = pK.asDiagonal() * (B.transpose() * X) * pK.asDiagonal();
       const double lK = Eigen::SelfAdjointEigenSolver<Mat>(0.5 * (SK + SK.transpose()), Eigen::EigenvaluesOnly).eigenvalues().maxCoeff();
@@ -1538,6 +1588,7 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
               if (k < 0) { ok = false; break; }
               pv *= pf[a][d](size_t(k)); g += k * stride; stride *= long(blocks[a].global[d]);
             }
+            if (ok) pv *= rAt(a, g);
             gidx[a][il] = ok ? g : -1; pK[a](Eigen::Index(il)) = ok ? pv : 0.0; vK[a](Eigen::Index(il)) = ok ? pv * v[a](g) : 0.0;
           }
           if (blocks[a].normal < 0)
@@ -1750,15 +1801,26 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
         {
           size_t q = g; double pv = 1;
           for (size_t d = 0; d < 4; ++d) { pv *= pf[a][d](q % n[d]); q /= n[d]; }
+          pv *= rAt(a, long(g));
           const double dg = diag[a](Eigen::Index(g));
-          sc[a](Eigen::Index(g)) = (dg > 0 && pv > 0) ? 1.0 / (pv * std::sqrt(dg)) : 0.0;
+          sc[a](Eigen::Index(g)) = (dg > 0 && pv != 0) ? 1.0 / (pv * std::sqrt(dg)) : 0.0;
         }
       }
       auto ritz = [&](const std::function<std::vector<Eigen::VectorXd>(const std::vector<Eigen::VectorXd> &)> &op, const std::string &tag,
                       const std::vector<bool> &mask = {}) {
         const auto t1 = clock::now();
         std::vector<Eigen::VectorXd> rr(nt), pp(nt);
-        for (size_t a = 0; a < nt; ++a) { rr[a] = toFull(ct[a]); if (!mask.empty() && !mask[a]) rr[a].setZero(); pp[a] = rr[a]; }
+        // CAMELLIA_EXPLICIT_S_LANCZOS_RANDOM: start from a random vector instead of c~ (a start vector with little weight on
+        // some low mode underestimates lambda_min's Ritz bound)
+        std::mt19937 lzGen(2026); std::normal_distribution<double> lzNd;
+        const bool lzRandom = std::getenv("CAMELLIA_EXPLICIT_S_LANCZOS_RANDOM") != nullptr;
+        for (size_t a = 0; a < nt; ++a)
+        {
+          rr[a] = toFull(ct[a]);
+          if (lzRandom) for (Eigen::Index i = 0; i < rr[a].size(); ++i) rr[a](i) = sc[a](i) > 0 ? lzNd(lzGen) : 0.0;
+          if (!mask.empty() && !mask[a]) rr[a].setZero();
+          pp[a] = rr[a];
+        }
         auto fdot = [&](const std::vector<Eigen::VectorXd> &u, const std::vector<Eigen::VectorXd> &w) { double d = 0; for (size_t a = 0; a < nt; ++a) d += u[a].dot(w[a]); return d; };
         double rz = fdot(rr, rr), alphaPrev = 0, betaPrev = 0; std::vector<double> dd, ee;
         for (int k = 0; k < steps; ++k)
@@ -1823,22 +1885,29 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
             {
               size_t q = g; double pv = 1;
               for (size_t d = 0; d < 4; ++d) { pv *= pf[a][d](q % n[d]); q /= n[d]; }
+              pv *= rAt(a, long(g));
               const double dg = diag[a](Eigen::Index(g));
               pFull(Eigen::Index(g)) = pv;
               dinv(Eigen::Index(g)) = dg > 0 ? 1.0 / std::sqrt(dg) : 0.0;
             }
             Sizes nn; for (size_t d = 0; d < 4; ++d) nn[d] = n[d];
-            const TTVector t = toTT(dinv, nn, tol);
+            // CAMELLIA_EXPLICIT_S_SCALING_FITS_RATIO: fit the O(1) ratio d^-1/2 / pFull (relative accuracy per entry) instead
+            // of d^-1/2 itself (a Frobenius fit that favours the large entries); the scaling is then pFull (x) fit(ratio)
+            const bool ratioFit = std::getenv("CAMELLIA_EXPLICIT_S_SCALING_FITS_RATIO") != nullptr;
+            Eigen::VectorXd target = dinv;
+            if (ratioFit) for (size_t g = 0; g < fullSize[a]; ++g) target(Eigen::Index(g)) = pFull(Eigen::Index(g)) > 0 ? dinv(Eigen::Index(g)) / pFull(Eigen::Index(g)) : 0.0;
+            const TTVector t = toTT(target, nn, tol);
             rk << (a ? " " : "") << maxRank4(t);
             const Eigen::VectorXd fit = toFull(t);
             sf[a] = Eigen::VectorXd::Zero(Eigen::Index(fullSize[a]));
             for (size_t g = 0; g < fullSize[a]; ++g)
-              if (pFull(Eigen::Index(g)) > 0 && fit(Eigen::Index(g)) > 0) sf[a](Eigen::Index(g)) = fit(Eigen::Index(g)) / pFull(Eigen::Index(g));
+              if (pFull(Eigen::Index(g)) > 0 && fit(Eigen::Index(g)) > 0)
+                sf[a](Eigen::Index(g)) = ratioFit ? fit(Eigen::Index(g)) : fit(Eigen::Index(g)) / pFull(Eigen::Index(g));
           }
           ritz([&](const std::vector<Eigen::VectorXd> &v) {
             std::vector<Eigen::VectorXd> w(nt); for (size_t a = 0; a < nt; ++a) w[a] = sf[a].cwiseProduct(v[a]);
             auto q = applyFull(w); for (size_t a = 0; a < nt; ++a) q[a] = sf[a].cwiseProduct(q[a]); return q; },
-            "TT fit of d^-1/2 at " + item + " (max ranks per block " + rk.str() + ")");
+            std::string(std::getenv("CAMELLIA_EXPLICIT_S_SCALING_FITS_RATIO") ? "TT ratio fit (d^-1/2 / Kronecker) at " : "TT fit of d^-1/2 at ") + item + " (max ranks per block " + rk.str() + ")");
         }
       }
       std::exit(0);
@@ -1913,12 +1982,26 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
       };
       DpgBoba::AmenOptions corrOpt = amenOpt;
       if (opt.theta > 0) corrOpt.tolerance = opt.refineInnerReduction;
+      // the correction solve starts at low rank and is rank-growth limited (kickrank per sweep); a larger kick for it
+      // alone: PLANAR_MITL_TT_CORR_KICKRANK
+      if (const char *k = std::getenv("PLANAR_MITL_TT_CORR_KICKRANK")) corrOpt.kickrank = std::atoi(k);
       const auto ts = clock::now();
       // start from the truncated residual (S~ is Jacobi-scaled: a Richardson step), not from rank one
       BlockVector guess = rhsR;
-      for (size_t a = 0; a < nt; ++a) DpgBoba::round(guess(a), opt.refineGuessTolerance);
+      const double guessTol = std::getenv("PLANAR_MITL_TT_CORR_GUESS_TOL") ? std::atof(std::getenv("PLANAR_MITL_TT_CORR_GUESS_TOL")) : opt.refineGuessTolerance;
+      for (size_t a = 0; a < nt; ++a) DpgBoba::round(guess(a), guessTol);
+      bool warmCorrection = false;
+      if (std::getenv("PLANAR_MITL_TT_CORR_WARM") && opt.sCache && opt.sCache->lastCorrection && opt.sCache->lastCorrection->block_size == nt)
+      {
+        bool same = true;
+        for (size_t a = 0; a < nt && same; ++a)
+          for (size_t d = 0; d < 4; ++d) same = same && (*opt.sCache->lastCorrection)(a).sizes()[d] == rhsR(a).sizes()[d];
+        if (same) { guess = *opt.sCache->lastCorrection; warmCorrection = true; }
+      }
+      if (warmCorrection) std::cout << "explicit_S pass " << it + 1 << ": correction warm start from the previous correction" << std::endl;
       BlockVector dS = DpgBoba::solveAmen(sysS.matrix, rhsR, corrOpt, std::function<double(const BlockVector &)>(residualD),
-                                          packedMode ? &packedS : nullptr, opt.theta > 0 ? &guess : nullptr);
+                                          packedMode ? &packedS : nullptr, (opt.theta > 0 || warmCorrection) ? &guess : nullptr);
+      if (opt.sCache) opt.sCache->lastCorrection = std::make_shared<BlockVector>(dS);
       double ynorm2 = 0;
       double rr = opt.refineRounding > 0 ? opt.refineRounding : 1e-8;
       if (opt.outerFCG)

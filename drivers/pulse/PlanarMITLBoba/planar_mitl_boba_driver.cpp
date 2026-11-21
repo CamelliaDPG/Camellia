@@ -380,6 +380,40 @@ int runSlabReplay(int argc, char **argv)
   TTVector load; if (hasInitial) load = SlabDetail::readTT(in);
   std::int64_t blocks = 0; in.read(reinterpret_cast<char *>(&blocks), sizeof(blocks));
   BlockVector iterate(static_cast<size_t>(blocks)); for (std::int64_t b = 0; b < blocks; ++b) iterate(size_t(b)) = SlabDetail::readTT(in);
+  if (std::getenv("PLANAR_MITL_ORDER_RANKS"))
+  {
+    // dimension-order study: TT ranks of each dumped solution block (the warm-start iterate, i.e. the previous
+    // substep's solution) under the 12 distinct orderings of (x, t, u_x, u_z) (a TT and its reverse share ranks)
+    const char *dirName[4] = {"x", "t", "ux", "uz"};
+    std::array<int, 4> perm{0, 1, 2, 3};
+    std::vector<std::array<int, 4>> perms;
+    do { const std::array<int, 4> rev{perm[3], perm[2], perm[1], perm[0]}; if (perm < rev) perms.push_back(perm); }
+    while (std::next_permutation(perm.begin(), perm.end()));
+    for (std::int64_t b = 0; b < blocks; ++b)
+    {
+      const TTVector &v = iterate(size_t(b));
+      auto full = v.decompress(); auto src = full.const_view();
+      std::array<size_t, 4> n; for (size_t d = 0; d < 4; ++d) n[d] = v.sizes(d);
+      std::cout << "order_ranks block " << b << " sizes " << n[0] << "x" << n[1] << "x" << n[2] << "x" << n[3]
+                << " stored ranks " << v.ranks_string() << std::endl;
+      for (const auto &pm : perms)
+      {
+        Sizes m; for (size_t k = 0; k < 4; ++k) m[k] = n[size_t(pm[k])];
+        host_tensor<4> t(m); auto dst = t.view();
+        std::array<size_t, 4> i{};
+        for (i[3] = 0; i[3] < n[3]; ++i[3]) for (i[2] = 0; i[2] < n[2]; ++i[2]) for (i[1] = 0; i[1] < n[1]; ++i[1]) for (i[0] = 0; i[0] < n[0]; ++i[0])
+          dst({i[size_t(pm[0])], i[size_t(pm[1])], i[size_t(pm[2])], i[size_t(pm[3])]}) = src({i[0], i[1], i[2], i[3]});
+        std::cout << "order_ranks block " << b << " order (" << dirName[pm[0]] << "," << dirName[pm[1]] << "," << dirName[pm[2]] << "," << dirName[pm[3]] << ")";
+        for (double tol : {1e-3, 1e-4, 1e-6})
+        {
+          TTVector r(m); r.svd_tolerance_relative = tol; r.svd_tolerance_absolute = 0.0; r.compress(t);
+          std::cout << "  " << tol << ": " << r.ranks_string();
+        }
+        std::cout << std::endl;
+      }
+    }
+    return 0;
+  }
   std::cout << "replay: " << vertices[0].size() - 1 << " x " << vertices[1].size() - 1 << " x " << vertices[2].size() - 1 << " x "
             << vertices[3].size() - 1 << " cells, t in [" << vertices[1].front() << ", " << vertices[1].back() << "], |E| max "
             << E.cwiseAbs().maxCoeff() << ", |B| max " << B.cwiseAbs().maxCoeff() << ", n " << n << ", initial load "
