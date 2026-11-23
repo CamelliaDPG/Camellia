@@ -1210,11 +1210,13 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
       // redo the block with a 1.5x larger sketch until every bond rank r satisfies oversample * r <= ell.  A 10% margin
       // was not enough: at sketch 240 the f-f block stopped at rank 213-215 while its rank at 360 is ~250, and whether it
       // regrew depended on round-off (216 vs 215, 11-23); the under-resolved S cost a correction pass in every substep.
-      // CAMELLIA_EXPLICIT_S_SKETCH_OVERSAMPLE (default 1.5).
+      // CAMELLIA_EXPLICIT_S_SKETCH_OVERSAMPLE (default 1.3; Mac 16 threads, p = 4 L1, 2 slabs, 11-23: 1.5 put f-f at sketch
+      // 540, rank ~264, 106 s per build, 61 min; 1.3 kept it at 360, rank ~247, 66 s, 47 min; both 0 correction passes,
+      // integrals within 0.05%).
       size_t ell = std::getenv("CAMELLIA_EXPLICIT_S_SKETCH") ? size_t(std::atoi(std::getenv("CAMELLIA_EXPLICIT_S_SKETCH"))) : 160;
       const size_t ellMax = std::getenv("CAMELLIA_EXPLICIT_S_SKETCH_MAX") ? size_t(std::atoi(std::getenv("CAMELLIA_EXPLICIT_S_SKETCH_MAX"))) : 2048;
       if (opt.sCache) { const auto it = opt.sCache->sketch.find(pr); if (it != opt.sCache->sketch.end()) ell = std::max(ell, it->second); }
-      const double oversample = std::getenv("CAMELLIA_EXPLICIT_S_SKETCH_OVERSAMPLE") ? std::atof(std::getenv("CAMELLIA_EXPLICIT_S_SKETCH_OVERSAMPLE")) : 1.5;
+      const double oversample = std::getenv("CAMELLIA_EXPLICIT_S_SKETCH_OVERSAMPLE") ? std::atof(std::getenv("CAMELLIA_EXPLICIT_S_SKETCH_OVERSAMPLE")) : 1.3;
       auto sketchSaturated = [&](const std::array<size_t, 4> &r) {
         for (size_t d = 1; d < 4; ++d) if (oversample * double(r[d]) > double(ell)) return true;   // r[d]: the bond entering core d
         return false;
