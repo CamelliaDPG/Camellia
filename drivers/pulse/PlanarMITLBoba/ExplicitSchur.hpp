@@ -92,6 +92,15 @@ struct ExplicitSchurOptions
     // the last correction-pass solution d (S~ d = r), a warm start for the next correction solve
     // (PLANAR_MITL_TT_CORR_WARM): near the fixed point S~'s compression error, and so d, change little between substeps
     std::shared_ptr<BlockVector> lastCorrection;
+    // S~ reuse across substeps (CAMELLIA_EXPLICIT_S_REUSE_TOL, tt build + packed only): the packed f-f and f-trace
+    // blocks, the f scaling they were built with, and the f block's (unscaled) Jacobi diagonal at that build.  Only B's
+    // f block depends on the fields (separable norm, box-wide acceleration bounds), so these are the only pairs that go
+    // stale.  fBuild counts the solves since the f pairs were built (0: built in this solve).
+    std::map<std::pair<size_t, size_t>, std::vector<boba::CoreSliceSparsity<double>>> fPacked;
+    std::array<Eigen::VectorXd, 4> fScaling;
+    Eigen::VectorXd fDiag;
+    int fBuild = -1;
+    int lastPasses = -1;   // correction passes of the last solve (staged), -1 unknown
   };
   std::shared_ptr<SCache> sCache;
   // > 0: a separate Lanczos run (from c~) for lambda_min/max at setup.  0 (default): the Ritz values come from the
@@ -894,10 +903,33 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
       pf[a][d] = (-0.5 * (e.array() + mean / 4.0)).exp().matrix();
     }
   }
+  // --- S~ reuse (CAMELLIA_EXPLICIT_S_REUSE_TOL=<tol>, off by default): if the f block's Jacobi diagonal moved by less
+  // than tol (relative 2-norm) since the f pairs were last built, and the last solve on a reused S~ needed no
+  // correction pass, reuse those pairs and their scaling.  Safe: the residual, the staged test and the correction
+  // passes use the exact matrix-free S~ with the current fields, so a stale S~ costs at most correction passes (and the
+  // next substep then rebuilds).  The f scaling must be the one the cached pairs were built with (the rhs, the exact
+  // apply and the unscaling all use pf).
+  size_t fBlock = nt;
+  for (size_t a = 0; a < nt; ++a) if (blocks[a].normal < 0) fBlock = a;
+  const double reuseTol = std::getenv("CAMELLIA_EXPLICIT_S_REUSE_TOL") ? std::atof(std::getenv("CAMELLIA_EXPLICIT_S_REUSE_TOL")) : 0.0;
+  bool reuseF = false;
+  if (reuseTol > 0 && opt.sCache && fBlock < nt)
+  {
+    auto &C = *opt.sCache;
+    const bool shapeOK = C.fDiag.size() == diag[fBlock].size() && C.fBuild >= 0 && !C.fPacked.empty();
+    const double change = shapeOK ? (diag[fBlock] - C.fDiag).norm() / std::max(1e-300, C.fDiag.norm()) : -1.0;
+    const bool lastReuseClean = C.fBuild == 0 || C.lastPasses == 0;
+    reuseF = shapeOK && change < reuseTol && lastReuseClean;
+    std::cout << "explicit_S reuse: f diagonal change " << (shapeOK ? std::to_string(change) : std::string("n/a")) << " (tol " << reuseTol
+              << "), last solve " << (C.fBuild < 0 ? std::string("none") : (C.fBuild == 0 ? std::string("built") : "reused " + std::to_string(C.fBuild) + "x"))
+              << ", passes " << C.lastPasses << " -> " << (reuseF ? "REUSE f pairs" : "rebuild f pairs") << std::endl;
+    if (reuseF) pf[fBlock] = C.fScaling;
+  }
   // CAMELLIA_EXPLICIT_S_SCALING_RATIO_TOL=<tol>: refine the rank-one scaling by a TT fit R_a of the O(1) ratio
   // d^-1/2 / (rank-one scaling) at relative tolerance tol, so P_a = (rank-one) o R_a ~ d^-1/2 entrywise (11-21: at
   // tol 0.1, ranks <= 6, ~95% of exact Jacobi's kappa reduction).  Off (R = 1) by default.
   const double ratioTol = std::getenv("CAMELLIA_EXPLICIT_S_SCALING_RATIO_TOL") ? std::atof(std::getenv("CAMELLIA_EXPLICIT_S_SCALING_RATIO_TOL")) : 0.0;
+  if (ratioTol > 0 && reuseF) { std::cout << "explicit_S reuse: off with the ratio scaling" << std::endl; reuseF = false; }
   std::vector<Eigen::VectorXd> rFull(nt);
   std::vector<TTVector> rTT(nt);
   if (ratioTol > 0)
@@ -983,7 +1015,8 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
       k << "|a" << d << ':' << axes[d].points.size() << ',' << nbT[d] << ',' << nbF[d] << ',' << nbJ[d];
       for (double v : axes[d].vertices) k << ',' << v - axes[d].vertices.front();
     }
-    if (opt.sCache->key != k.str()) { opt.sCache->blocks.clear(); opt.sCache->packed.clear(); opt.sCache->key = k.str(); }
+    if (opt.sCache->key != k.str())
+    { opt.sCache->blocks.clear(); opt.sCache->packed.clear(); opt.sCache->fPacked.clear(); opt.sCache->fBuild = -1; opt.sCache->key = k.str(); }
   }
   auto cachedTracePair = [&](size_t a, size_t b) {
     return useSCache && blocks[a].normal >= 0 && blocks[b].normal >= 0;
@@ -1120,7 +1153,7 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
       }
       std::cout << "explicit_S Z ranks: " << seconds(tz) << " s" << std::endl;
     }
-    size_t ttReused = 0;
+    size_t ttReused = 0, fReused = 0;
     for (const auto &pr : pairs)
     {
       const size_t a = pr.first, b = pr.second; const auto tq = clock::now();
@@ -1151,6 +1184,23 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
             Stt[a][b] = it->second; if (a != b) Stt[b][a] = it->second.transpose();
             ++ttReused; continue;
           }
+        }
+      }
+      if (packedMode && reuseF && (a == fBlock || b == fBlock))
+      {
+        const auto it = opt.sCache->fPacked.find(pr);
+        if (it != opt.sCache->fPacked.end())
+        {
+          Sizes rows, cols; for (size_t d = 0; d < 4; ++d) { rows[d] = blocks[a].global[d]; cols[d] = blocks[b].global[d]; }
+          packedS[a][b] = it->second; Stt[a][b] = placeholderTT(rows, cols);
+          for (const auto &c : it->second) packedBytes += double(c.blocks.size()) * sizeof(double);
+          if (a != b)
+          {
+            packedS[b][a].clear();
+            for (const auto &c : it->second) { packedS[b][a].push_back(boba::transpose_core_slices(c)); packedBytes += double(c.blocks.size()) * sizeof(double); }
+            Stt[b][a] = placeholderTT(cols, rows);
+          }
+          ++fReused; continue;
         }
       }
       std::array<size_t, 4> zr{};
@@ -1196,6 +1246,7 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
         if (a == b && std::getenv("CAMELLIA_EXPLICIT_S_SYMMETRIZE")) pc = symmetrizePacked(pc);
         packedS[a][b].assign(pc.begin(), pc.end());
         if (cachedTracePair(a, b)) opt.sCache->packed[pr] = packedS[a][b];
+        if (reuseTol > 0 && opt.sCache && (a == fBlock || b == fBlock)) opt.sCache->fPacked[pr] = packedS[a][b];
         // opt-in dump for structure studies: <dir>/S_<row>_<col>_core<d>.bin, header int64 ra1 n m ra2 nblocks, then
         // nblocks (n, m) pairs as int64, then the blocks as doubles (ra1 x ra2 each, column-major), in pair order
         if (const char *dumpDir = std::getenv("CAMELLIA_EXPLICIT_S_DUMP_DIR"))
@@ -1241,6 +1292,13 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
       if (cachedTracePair(a, b)) opt.sCache->blocks[pr] = M;
     }
     if (useSCache) std::cout << "explicit_S S cache (tt build): " << ttReused << " trace-trace blocks reused" << std::endl;
+    if (reuseTol > 0 && opt.sCache && fBlock < nt)
+    {
+      auto &C = *opt.sCache;
+      if (reuseF && fReused > 0) { ++C.fBuild; std::cout << "explicit_S reuse: " << fReused << " f pairs reused (built " << C.fBuild << " solves ago)" << std::endl; }
+      else if (packedMode) { C.fBuild = 0; C.fScaling = pf[fBlock]; C.fDiag = diag[fBlock]; }
+      else { C.fBuild = -1; C.fPacked.clear(); }   // reuse needs the packed build
+    }
     std::cout << "explicit_S tt-build total " << seconds(tb0) << " s" << (packedMode ? " (packed S: " + std::to_string(packedBytes / 1e9) + " GB)" : std::string()) << std::endl;
     reportMemory("after tt-build");
   }
@@ -1949,6 +2007,7 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
                   << rnPrev / std::sqrt(cn) << " -> " << rn / std::sqrt(cn) << "); keeping the previous iterate and stopping the passes" << std::endl;
         yS = yPrev;
         if (opt.energy) *opt.energy = Eprev;
+        if (opt.sCache) opt.sCache->lastPasses = std::max(1, it);
         break;
       }
       if (opt.energy) *opt.energy = Enow;
@@ -1958,6 +2017,7 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
         std::cout << "explicit_S energy pass " << it << ": a posteriori e_s(previous)/sqrt(J0) >= "
                   << std::sqrt(std::max(0.0, Jprev - E.J)) / s0 << std::endl;
       Jprev = E.J;
+      if (opt.sCache) opt.sCache->lastPasses = it;   // overwritten below if another pass runs
       if (it >= opt.refinements) break;
       yPrev = yS;
       // stop when the CG upper bound on e_s is below theta eta (CG ran until the bounds decided, or converged)
