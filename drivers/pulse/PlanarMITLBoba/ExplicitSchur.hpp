@@ -101,7 +101,12 @@ struct ExplicitSchurOptions
     Eigen::VectorXd fDiag;
     int fBuild = -1;
     int lastPasses = -1;   // correction passes of the last solve (staged), -1 unknown
+    double fChange = 0;    // sum of the fixed-point changes of f over the solves since the f pairs were built
+    double fSTolerance = -1;   // the S tolerance the f pairs were built at (a retry builds at a tighter one)
   };
+  // S~ reuse (in): the relative fixed-point change of f in the previous solve of this slab (-1: none, e.g. a slab's
+  // first substep or a retry).  The fields of this solve come from that f, so it measures how far the f-block of B moved.
+  double previousChange = -1;
   std::shared_ptr<SCache> sCache;
   // > 0: a separate Lanczos run (from c~) for lambda_min/max at setup.  0 (default): the Ritz values come from the
   // CG runs of the e_s estimate themselves (no extra applies); the bounds decide only after energyCGMinSteps steps,
@@ -903,12 +908,15 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
       pf[a][d] = (-0.5 * (e.array() + mean / 4.0)).exp().matrix();
     }
   }
-  // --- S~ reuse (CAMELLIA_EXPLICIT_S_REUSE_TOL=<tol>, off by default): if the f block's Jacobi diagonal moved by less
-  // than tol (relative 2-norm) since the f pairs were last built, and the last solve on a reused S~ needed no
-  // correction pass, reuse those pairs and their scaling.  Safe: the residual, the staged test and the correction
-  // passes use the exact matrix-free S~ with the current fields, so a stale S~ costs at most correction passes (and the
-  // next substep then rebuilds).  The f scaling must be the one the cached pairs were built with (the rhs, the exact
-  // apply and the unscaling all use pf).
+  // --- S~ reuse (CAMELLIA_EXPLICIT_S_REUSE_TOL=<tol>, off by default): reuse the f-f and f-trace pairs and their
+  // scaling from an earlier substep if the fixed-point changes of f since they were built (previousChange, summed) stay
+  // below tol, the last solve on a reused S~ needed no correction pass, and the S tolerance is the same (not a retry).
+  // Safe: the residual, the staged test and the correction passes use the exact matrix-free S~ with the current fields,
+  // so a stale S~ costs at most correction passes (and the next substep rebuilds).  The f scaling must be the one the
+  // cached pairs were built with (the rhs, the exact apply and the unscaling all use pf).
+  // Not the change of f's Jacobi diagonal: it is dominated by the field-independent transport and mass parts and moved
+  // 0.2% when the fields went from rank 1 to rank 8 (11-23: the reused S~ then gave |r~|/|c~| = 2.7, a failed solve and a
+  // retry costing ~1000 s).  Mac p = 4 L1: reuse after rel_change <= 0.13 needed no pass; after 0.33, two passes.
   size_t fBlock = nt;
   for (size_t a = 0; a < nt; ++a) if (blocks[a].normal < 0) fBlock = a;
   const double reuseTol = std::getenv("CAMELLIA_EXPLICIT_S_REUSE_TOL") ? std::atof(std::getenv("CAMELLIA_EXPLICIT_S_REUSE_TOL")) : 0.0;
@@ -916,14 +924,15 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
   if (reuseTol > 0 && opt.sCache && fBlock < nt)
   {
     auto &C = *opt.sCache;
-    const bool shapeOK = C.fDiag.size() == diag[fBlock].size() && C.fBuild >= 0 && !C.fPacked.empty();
-    const double change = shapeOK ? (diag[fBlock] - C.fDiag).norm() / std::max(1e-300, C.fDiag.norm()) : -1.0;
+    const bool shapeOK = C.fDiag.size() == diag[fBlock].size() && C.fBuild >= 0 && !C.fPacked.empty() && C.fSTolerance == opt.sTolerance;
+    const double change = opt.previousChange >= 0 ? C.fChange + opt.previousChange : -1.0;
     const bool lastReuseClean = C.fBuild == 0 || C.lastPasses == 0;
-    reuseF = shapeOK && change < reuseTol && lastReuseClean;
-    std::cout << "explicit_S reuse: f diagonal change " << (shapeOK ? std::to_string(change) : std::string("n/a")) << " (tol " << reuseTol
+    reuseF = shapeOK && change >= 0 && change < reuseTol && lastReuseClean;
+    const double diagChange = C.fDiag.size() == diag[fBlock].size() ? (diag[fBlock] - C.fDiag).norm() / std::max(1e-300, C.fDiag.norm()) : -1.0;
+    std::cout << "explicit_S reuse: f change since build " << change << " (tol " << reuseTol << "; diagonal change " << diagChange
               << "), last solve " << (C.fBuild < 0 ? std::string("none") : (C.fBuild == 0 ? std::string("built") : "reused " + std::to_string(C.fBuild) + "x"))
-              << ", passes " << C.lastPasses << " -> " << (reuseF ? "REUSE f pairs" : "rebuild f pairs") << std::endl;
-    if (reuseF) pf[fBlock] = C.fScaling;
+              << ", passes " << C.lastPasses << (shapeOK ? "" : ", no matching cache") << " -> " << (reuseF ? "REUSE f pairs" : "rebuild f pairs") << std::endl;
+    if (reuseF) { pf[fBlock] = C.fScaling; C.fChange = change; }
   }
   // CAMELLIA_EXPLICIT_S_SCALING_RATIO_TOL=<tol>: refine the rank-one scaling by a TT fit R_a of the O(1) ratio
   // d^-1/2 / (rank-one scaling) at relative tolerance tol, so P_a = (rank-one) o R_a ~ d^-1/2 entrywise (11-21: at
@@ -1298,7 +1307,7 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
     {
       auto &C = *opt.sCache;
       if (reuseF && fReused > 0) { ++C.fBuild; std::cout << "explicit_S reuse: " << fReused << " f pairs reused (built " << C.fBuild << " solves ago)" << std::endl; }
-      else if (packedMode) { C.fBuild = 0; C.fScaling = pf[fBlock]; C.fDiag = diag[fBlock]; }
+      else if (packedMode) { C.fBuild = 0; C.fScaling = pf[fBlock]; C.fDiag = diag[fBlock]; C.fChange = 0; C.fSTolerance = opt.sTolerance; }
       else { C.fBuild = -1; C.fPacked.clear(); }   // reuse needs the packed build
     }
     std::cout << "explicit_S tt-build total " << seconds(tb0) << " s" << (packedMode ? " (packed S: " + std::to_string(packedBytes / 1e9) + " GB)" : std::string()) << std::endl;

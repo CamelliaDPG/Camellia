@@ -242,6 +242,7 @@ public:
     ex.iterate = &_iterate;
     ex.energy = &_energy;
     ex.sCache = _sCache;
+    ex.previousChange = _lastChange;   // S~ reuse (CAMELLIA_EXPLICIT_S_REUSE_TOL): how far f, and so the fields, moved
     // the staged stopping test (e_s <= theta eta) makes the energy report cheap: its CG stops once the bounds decide,
     // instead of running to convergence (25 s per substep at p = 2 on the production mesh); default theta = 0.2 unless
     // --explicitSchurTheta is set; PLANAR_MITL_TT_THETA=<value> overrides (0: off).  Up to two passes if e_s > theta eta.
@@ -256,6 +257,7 @@ public:
       ex.sTolerance = std::min(ex.sTolerance, 1e-5);
       ex.refinements = 0;
       ex.iterate = nullptr;
+      ex.previousChange = -1;   // never reuse S~ on a retry
       _iterate = BlockVector();
       std::cout << "tt_slab: retry with GMRES site solves, S tolerance " << ex.sTolerance << ", no passes, cold start" << std::endl;
       _retry = false;
@@ -274,7 +276,7 @@ public:
       const double gg = SlabDetail::weightedInner(_solution(1), _solution(1), M), fg = SlabDetail::weightedInner(f, _solution(1), M);
       change = std::sqrt(std::max(0.0, ff - 2 * fg + gg) / ff);
     }
-    _solution = solution; _solved = true;
+    _solution = solution; _solved = true; _lastChange = change;
     std::cout << "tt_slab solve: fields rank " << _fieldRanks[0] << "," << _fieldRanks[1] << " inflow n " << _inflowDensity
               << " initial " << (_hasInitial ? "trace" : "zero") << " amen_tol " << ex.amen.tolerance << " rounding " << ex.tolerance
               << " |f| " << std::sqrt(ff) << " rel_change " << change
@@ -355,6 +357,7 @@ private:
   int _maxPasses = -1; bool _retry = false;
   BlockVector _solutionBefore, _iterateBefore; bool _solvedBefore = false;
   std::shared_ptr<ExplicitSchurOptions::SCache> _sCache = std::make_shared<ExplicitSchurOptions::SCache>();
+  double _lastChange = -1;   // the last solve's fixed-point change of f (-1: none yet in this slab)
   double _amenTolerance = 0, _roundingTolerance = 0;
   std::vector<std::string> _names;
 };
