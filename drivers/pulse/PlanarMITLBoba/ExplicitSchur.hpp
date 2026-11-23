@@ -908,7 +908,7 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
       pf[a][d] = (-0.5 * (e.array() + mean / 4.0)).exp().matrix();
     }
   }
-  // --- S~ reuse (CAMELLIA_EXPLICIT_S_REUSE_TOL=<tol>, off by default): reuse the f-f and f-trace pairs and their
+  // --- S~ reuse (CAMELLIA_EXPLICIT_S_REUSE_TOL=<tol>, default 0.15; 0: off): reuse the f-f and f-trace pairs and their
   // scaling from an earlier substep if the fixed-point changes of f since they were built (previousChange, summed) stay
   // below tol, the last solve on a reused S~ needed no correction pass, and the S tolerance is the same (not a retry).
   // Safe: the residual, the staged test and the correction passes use the exact matrix-free S~ with the current fields,
@@ -917,9 +917,10 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
   // Not the change of f's Jacobi diagonal: it is dominated by the field-independent transport and mass parts and moved
   // 0.2% when the fields went from rank 1 to rank 8 (11-23: the reused S~ then gave |r~|/|c~| = 2.7, a failed solve and a
   // retry costing ~1000 s).  Mac p = 4 L1: reuse after rel_change <= 0.13 needed no pass; after 0.33, two passes.
+  // With tol 0.15 (11-23, 16 threads, 2 slabs): 37 min vs 47 without, substeps 4/5-7 of each slab reused, 0 passes.
   size_t fBlock = nt;
   for (size_t a = 0; a < nt; ++a) if (blocks[a].normal < 0) fBlock = a;
-  const double reuseTol = std::getenv("CAMELLIA_EXPLICIT_S_REUSE_TOL") ? std::atof(std::getenv("CAMELLIA_EXPLICIT_S_REUSE_TOL")) : 0.0;
+  const double reuseTol = std::getenv("CAMELLIA_EXPLICIT_S_REUSE_TOL") ? std::atof(std::getenv("CAMELLIA_EXPLICIT_S_REUSE_TOL")) : 0.15;
   bool reuseF = false;
   if (reuseTol > 0 && opt.sCache && fBlock < nt)
   {
