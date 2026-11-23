@@ -975,7 +975,7 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
     std::ostringstream k; k << std::setprecision(17) << buildMode << (packedMode ? "+packed" : "") << '|' << opt.sTolerance << '|' << norm.alpha
                             << ',' << norm.meshScale << ',' << norm.transportScale << ',' << norm.c << ',' << norm.accelerationBounds[0]
                             << ',' << norm.accelerationBounds[1] << ",theta=" << norm.outflowTheta;
-    for (const char *e : {"CAMELLIA_EXPLICIT_S_DTOL", "CAMELLIA_EXPLICIT_S_BTOL", "CAMELLIA_EXPLICIT_S_ZTOL", "CAMELLIA_EXPLICIT_S_SKETCH", "CAMELLIA_EXPLICIT_S_ZIPUP", "CAMELLIA_EXPLICIT_S_SYMMETRIZE", "CAMELLIA_EXPLICIT_S_SCALING_RATIO_TOL"})
+    for (const char *e : {"CAMELLIA_EXPLICIT_S_DTOL", "CAMELLIA_EXPLICIT_S_BTOL", "CAMELLIA_EXPLICIT_S_ZTOL", "CAMELLIA_EXPLICIT_S_SKETCH", "CAMELLIA_EXPLICIT_S_SKETCH_OVERSAMPLE", "CAMELLIA_EXPLICIT_S_ZIPUP", "CAMELLIA_EXPLICIT_S_SYMMETRIZE", "CAMELLIA_EXPLICIT_S_SCALING_RATIO_TOL"})
       k << '|' << e << '=' << (std::getenv(e) ? std::getenv(e) : "");
     for (size_t b = 0; b < system.names.size(); ++b) { k << '|' << system.names[b]; for (size_t d = 0; d < 4; ++d) k << ',' << system.sizes[b][d]; }
     for (size_t d = 0; d < 4; ++d)
@@ -1155,15 +1155,18 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
       }
       std::array<size_t, 4> zr{};
       const double zTol = std::getenv("CAMELLIA_EXPLICIT_S_ZTOL") ? std::atof(std::getenv("CAMELLIA_EXPLICIT_S_ZTOL")) : 0.3 * opt.sTolerance;
-      // sketch size of the randomized rounding: it caps every bond rank, so a rank within the oversampling margin of it
-      // means the truncation may have been cut short (silently: the p = 4 f-f block reached 157 of 160 and missed its
-      // tolerance by 3x).  Adaptive: redo the block with a 1.5x larger sketch until every rank is below ell - margin.
+      // sketch size of the randomized rounding: it caps every bond rank, so a rank close to it means the truncation may
+      // have been cut short (silently: the p = 4 f-f block reached 157 of 160 and missed its tolerance by 3x).  Adaptive:
+      // redo the block with a 1.5x larger sketch until every bond rank r satisfies oversample * r <= ell.  A 10% margin
+      // was not enough: at sketch 240 the f-f block stopped at rank 213-215 while its rank at 360 is ~250, and whether it
+      // regrew depended on round-off (216 vs 215, 11-23); the under-resolved S cost a correction pass in every substep.
+      // CAMELLIA_EXPLICIT_S_SKETCH_OVERSAMPLE (default 1.5).
       size_t ell = std::getenv("CAMELLIA_EXPLICIT_S_SKETCH") ? size_t(std::atoi(std::getenv("CAMELLIA_EXPLICIT_S_SKETCH"))) : 160;
       const size_t ellMax = std::getenv("CAMELLIA_EXPLICIT_S_SKETCH_MAX") ? size_t(std::atoi(std::getenv("CAMELLIA_EXPLICIT_S_SKETCH_MAX"))) : 2048;
       if (opt.sCache) { const auto it = opt.sCache->sketch.find(pr); if (it != opt.sCache->sketch.end()) ell = std::max(ell, it->second); }
-      auto sketchMargin = [](size_t l) { return std::max<size_t>(8, l / 10); };
+      const double oversample = std::getenv("CAMELLIA_EXPLICIT_S_SKETCH_OVERSAMPLE") ? std::atof(std::getenv("CAMELLIA_EXPLICIT_S_SKETCH_OVERSAMPLE")) : 1.5;
       auto sketchSaturated = [&](const std::array<size_t, 4> &r) {
-        for (size_t d = 1; d < 4; ++d) if (r[d] + sketchMargin(ell) >= ell) return true;   // r[d]: the bond entering core d
+        for (size_t d = 1; d < 4; ++d) if (oversample * double(r[d]) > double(ell)) return true;   // r[d]: the bond entering core d
         return false;
       };
       auto growSketch = [&](const std::array<size_t, 4> &r) {
@@ -1177,7 +1180,7 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
         }
         const size_t next = std::min(ellMax, (3 * ell + 1) / 2);
         std::cout << "explicit_S sketch: block " << system.names[a + 1] << "," << system.names[b + 1] << " bond ranks " << rs.str()
-                  << " within " << sketchMargin(ell) << " of the sketch size " << ell << "; redoing with " << next << std::endl;
+                  << " above the sketch size " << ell << " / " << oversample << "; redoing with " << next << std::endl;
         ell = next; return true;
       };
       Sizes rows, cols; for (size_t d = 0; d < 4; ++d) { rows[d] = blocks[a].global[d]; cols[d] = blocks[b].global[d]; }
