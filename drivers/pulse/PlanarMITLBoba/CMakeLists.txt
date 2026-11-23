@@ -27,3 +27,13 @@ add_executable(PlanarMITLRelativisticSpaceTimeTT
 target_compile_features(PlanarMITLRelativisticSpaceTimeTT PRIVATE cxx_std_20)
 target_compile_definitions(PlanarMITLRelativisticSpaceTimeTT PRIVATE CAMELLIA_TT_VLASOV)
 target_link_libraries(PlanarMITLRelativisticSpaceTimeTT PRIVATE Camellia BOBA::BOBA)
+
+# Opt-in: Eigen's dense matrix products in the TT driver through the Fortran BLAS (Accelerate on the Mac), for timing
+# against Eigen's own kernels.  EigenBlasSuperLUShim.hpp resolves the clash between Eigen's BLAS declarations and
+# SuperLU_DIST's (reached through Camellia's Solver.h -> Amesos2.hpp).
+option(PLANAR_MITL_TT_EIGEN_BLAS "PlanarMITLRelativisticSpaceTimeTT: EIGEN_USE_BLAS (Eigen products via BLAS)" OFF)
+if(PLANAR_MITL_TT_EIGEN_BLAS)
+  target_compile_definitions(PlanarMITLRelativisticSpaceTimeTT PRIVATE EIGEN_USE_BLAS)
+  target_compile_options(PlanarMITLRelativisticSpaceTimeTT PRIVATE
+    "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/EigenBlasSuperLUShim.hpp")
+endif()
