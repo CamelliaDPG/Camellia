@@ -906,7 +906,7 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
     for (size_t a = 0; a < nt; ++a)
     {
       const auto &n = blocks[a].global;
-      Eigen::VectorXd q(Eigen::Index(fullSize[a]));
+      Eigen::VectorXd q(static_cast<Eigen::Index>(fullSize[a]));
       for (size_t g = 0; g < fullSize[a]; ++g)
       {
         size_t h = g; double pv = 1; for (size_t d = 0; d < 4; ++d) { pv *= pf[a][d](h % n[d]); h /= n[d]; }
@@ -1880,7 +1880,7 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
           for (size_t a = 0; a < nt; ++a)
           {
             const auto &n = blocks[a].global;
-            Eigen::VectorXd dinv(Eigen::Index(fullSize[a])), pFull(Eigen::Index(fullSize[a]));
+            Eigen::VectorXd dinv(static_cast<Eigen::Index>(fullSize[a])), pFull(static_cast<Eigen::Index>(fullSize[a]));
             for (size_t g = 0; g < fullSize[a]; ++g)
             {
               size_t q = g; double pv = 1;
