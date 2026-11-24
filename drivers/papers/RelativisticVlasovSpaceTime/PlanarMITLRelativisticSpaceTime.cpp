@@ -1427,6 +1427,7 @@ int main(int argc, char *argv[])
     bool timingLogEnabled = false;
     std::string timingFile = "";
     int momentVelocityQuadratureDegree = -1;
+    int vlasovCubatureEnrichment = 0;
     cmdp.setOption("timingLog", "noTimingLog", &timingLogEnabled,
                    "Emit grep-friendly timing lines (TIMING event=...) for setup, assembly, solve, and moment phases.");
     std::string emissionModel = "spaceChargeLimited";
@@ -1500,6 +1501,10 @@ int main(int argc, char *argv[])
                    "phaseSpaceDiagnostic: the near-cathode integrals are over phase-space cells with center x below this.");
     cmdp.setOption("densityDiagnosticPointsPerDim", &densityDiagnosticPointsPerDim,
                    "Points per dimension (x and t, including cell boundaries) on each configuration cell for densityDiagnostic.");
+    cmdp.setOption("vlasovCubatureEnrichment", &vlasovCubatureEnrichment,
+                   "Cubature enrichment of the Vlasov Solution (local stiffness, Gram, rhs, GMG, Dirichlet-data projection), set on "
+                   "every slab's solution; 0 (default): Camellia's default rule.  The coefficients (v = u/gamma, the fields) are not "
+                   "polynomial, so the default rule under-integrates them (matrix-free comparison: ~5e-4 in the operator)");
     cmdp.setOption("timingFile", &timingFile,
                    "Optional rank-0 file for the timing lines; stdout is always used when the timing log is enabled.");
     cmdp.setOption("momentVelocityQuadratureDegree", &momentVelocityQuadratureDegree,
@@ -1761,6 +1766,12 @@ int main(int argc, char *argv[])
         timingTimeB += timeB;
         timingTimeK += timeT + timeK;
       };
+    auto applyVlasovCubatureEnrichment = [&]() {
+      if (vlasovCubatureEnrichment > 0) form->vlasovSolution()->setCubatureEnrichmentDegree(vlasovCubatureEnrichment);
+    };
+    applyVlasovCubatureEnrichment();
+    if (vlasovCubatureEnrichment > 0 && MPIWrapper::TeuchosCommWorld()->getRank() == 0)
+      std::cout << "Vlasov cubature enrichment " << vlasovCubatureEnrichment << std::endl;
     if (timing.enabled())
     {
       form->vlasovBF()->setOptimalTestTimingCallback(timingOptimalTestTimingCallback);
@@ -2747,6 +2758,7 @@ int main(int argc, char *argv[])
         auto timingNextTimeSlabStart = timing.now();
         if (emissionProfile != Teuchos::null) emissionProfile->advanceToNextSlab(form->t1(), form->t1() + tWidth);
         form = form->nextTimeSlab(tWidth, tElements);
+        applyVlasovCubatureEnrichment();
         timing.logDuration("next_time_slab", timing.elapsedSince(timingNextTimeSlabStart),
                            {{"completed_slab", std::to_string(timeSlabOrdinal)}});
         if (timing.enabled()) form->vlasovBF()->setOptimalTestTimingCallback(timingOptimalTestTimingCallback); // the substep profile callback is carried by nextTimeSlab()
@@ -3161,6 +3173,7 @@ int main(int argc, char *argv[])
           // next time slab
           auto timingNextTimeSlabStart = timing.now();
           form = form->nextTimeSlab(tWidth, tElements);
+          applyVlasovCubatureEnrichment();
           timing.logDuration("next_time_slab", timing.elapsedSince(timingNextTimeSlabStart),
                              {{"completed_slab", std::to_string(timeSlabOrdinal)}});
           if (timing.enabled()) form->vlasovBF()->setOptimalTestTimingCallback(timingOptimalTestTimingCallback); // the substep profile callback is carried by nextTimeSlab()
