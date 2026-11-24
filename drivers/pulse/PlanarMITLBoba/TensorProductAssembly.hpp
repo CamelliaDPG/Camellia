@@ -562,11 +562,15 @@ inline TTMatrix outflowFaceGram(const std::vector<Axis> &axes, const TestNormWei
 
 inline System assemble(const std::vector<Axis> &axes, const LorentzFactors &h,
                        double qOverM, double Ex, double By, const TestNormWeight &norm, double tolerance,
-                       const OutflowFaces &outflow = {}, bool operators = true)
+                       const OutflowFaces &outflow = {}, bool operators = true, bool transportOperator = true)
 {
   // operators = false: the layout only (names, sizes, layouts, and the trace blocks, which are cheap); the Gram,
   // transport and volume blocks are zero placeholders.  For solvers that form their element operators themselves
   // (solveExplicitSchur's assemble-then-compress build).
+  // transportOperator = false (separable norm only): System::transport is a zero placeholder and the field block
+  // volume = -T^T F is summed directly, term by term: each transport term is a Kronecker product, so its contribution
+  // is the Kronecker product of the 1D (test x field) matrices X_d^T diag(w_d c_d) Phi_d.  This skips forming and
+  // rounding T (points x test modes), which took ~36 s per substep, serially, at p = 4 L1 (11-24).
   boba::Array<host_matrix, 4> evaluation, fieldEvaluation;
   Sizes testSizes, fieldSizes, pointSizes;
   for (size_t d = 0; d < 4; ++d)
@@ -608,6 +612,46 @@ inline System assemble(const std::vector<Axis> &axes, const LorentzFactors &h,
   };
   const Eigen::VectorXd onesX = Eigen::VectorXd::Ones(axes[2].points.size());
   const Eigen::VectorXd onesZ = Eigen::VectorXd::Ones(axes[3].points.size());
+  if (!transportOperator && norm.separable)
+  {
+    // the field block directly (see above); same terms, same order, same rounding points as the T loop below
+    auto volumeTerm = [&](size_t derivativeAxis, const Eigen::VectorXd &ux, const Eigen::VectorXd &uz,
+                          double coefficient, int field = -1, int r = 0) {
+      boba::Array<host_matrix, 4> factors;
+      for (size_t d = 0; d < 4; ++d)
+      {
+        Eigen::VectorXd weight = axes[d].weights;   // sqrt(w) from T's factor times sqrt(w) from F's
+        if (d == 2) { weight.array() *= ux.array(); }
+        if (d == 3) { weight.array() *= uz.array(); }
+        if (field >= 0 && profile.varying() && d < 2) { weight.array() *= profile.values(axes[d].points, field, int(d), r).array(); }
+        const Eigen::MatrixXd &X = d == derivativeAxis ? axes[d].derivative : axes[d].test;
+        factors[d] = hostMatrix(Eigen::MatrixXd(X.transpose() * weight.asDiagonal() * axes[d].field));
+      }
+      return (-coefficient) * boba::make_ttm_from_matrices<4, host_space, double>(factors);
+    };
+    volume = volumeTerm(1, onesX, onesZ, 1.0);
+    if (Ex != 0.0) { for (int r = 0; r < profile.rank(0); ++r) volume += volumeTerm(2, onesX, onesZ, qOverM * Ex, 0, r); }
+    for (Eigen::Index k = 0; k < h.left.cols(); ++k)
+    {
+      Eigen::VectorXd vx = h.left.col(k).array() * axes[2].points.array();
+      Eigen::VectorXd vz = h.right.col(k).array() * axes[3].points.array();
+      volume += volumeTerm(0, vx, h.right.col(k), 1.0);
+      if (By != 0.0)
+      {
+        for (int r = 0; r < profile.rank(1); ++r)
+        {
+          volume += volumeTerm(2, h.left.col(k), vz, -qOverM * By, 1, r);
+          volume += volumeTerm(3, vx, h.right.col(k), qOverM * By, 1, r);
+        }
+      }
+      DpgBoba::round(volume, tolerance);
+    }
+    transport = zero_tt_matrix<4>(pointSizes, testSizes);
+    gram = mass + separableStiffness(axes, norm, tolerance); if (norm.marching()) gram += outflowFaceGram(axes, norm, tolerance);
+    DpgBoba::round(gram, tolerance);
+  }
+  else
+  {
   transport = term(1, onesX, onesZ, 1.0);
   if (Ex != 0.0) { for (int r = 0; r < profile.rank(0); ++r) transport += term(2, onesX, onesZ, qOverM * Ex, 0, r); }
   for (Eigen::Index k = 0; k < h.left.cols(); ++k)
@@ -630,6 +674,7 @@ inline System assemble(const std::vector<Axis> &axes, const LorentzFactors &h,
   DpgBoba::round(gram, tolerance);
   volume = -1.0 * (transport.transpose() * fieldValues);
   DpgBoba::round(volume, tolerance);
+  }
   }
   std::vector<TTMatrix> bilinear = {volume};
   std::vector<std::string> names = {"test", "f"};

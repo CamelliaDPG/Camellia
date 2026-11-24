@@ -219,8 +219,14 @@ public:
     // (CAMELLIA_EXPLICIT_S_BUILD=tt) reads the TT operator blocks
     const char *buildEnv = std::getenv("CAMELLIA_EXPLICIT_S_BUILD");
     const bool needOperators = buildEnv && (std::string(buildEnv) == "tt" || std::string(buildEnv) == "compare");
+    // the field block of B directly, without the (points x test) transport operator, unless
+    // PLANAR_MITL_TT_TRANSPORT_OPERATOR=1 (the previous path, for comparison)
+    const bool transportOperator = std::getenv("PLANAR_MITL_TT_TRANSPORT_OPERATOR") != nullptr;
+    const auto ta = clock::now();
     auto system = assemble(_axes, *_h, _problem.qOverM, _problem.Ex, _problem.By, _norm, _problem.svdTolerance,
-                           OutflowFaces{freeOutflow, freeOutflow}, needOperators);
+                           OutflowFaces{freeOutflow, freeOutflow}, needOperators, transportOperator || !_norm.separable);
+    std::cout << "tt_slab assemble " << std::chrono::duration<double>(clock::now() - ta).count() << " s (B_f ranks "
+              << system.matrix({0, 1}).ranks_string() << (transportOperator ? ", via T" : ", direct") << ")" << std::endl;
     auto rhs = inflowRHS(system, _axes, *_h, _problem);
     if (_hasInitial)
     {
