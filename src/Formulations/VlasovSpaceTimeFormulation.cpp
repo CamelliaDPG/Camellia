@@ -1419,6 +1419,11 @@ void VlasovSpaceTimeFormulation::configureNextSlab(Teuchos::RCP<VlasovSpaceTimeF
     }
   }
   
+  // With a Vlasov backend (setVlasovBackend(), e.g. the tensor-train solver) this slab's conventional Vlasov solution was
+  // never filled in: the backend carries f itself and supplies the next slab's initial data.  Copying the absent traces
+  // would print one "solution for cellID ... not found" warning per cell and set the zeros the next solution already holds.
+  if (_vlasovBackend) myInitialTimeCells.clear();
+
   auto nextVlasovSoln = nextSlabForm->vlasovSolution();
   auto nextVlasovMesh = nextSlabForm->vlasovMesh();
   
