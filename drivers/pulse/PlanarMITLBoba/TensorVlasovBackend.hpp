@@ -272,11 +272,24 @@ makeTensorVlasovBackend(std::shared_ptr<TensorVlasovBackendState> state)
       std::cout << "TT Vlasov backend: slab " << state->slabOrdinal << " substep " << substep + 1 << " solve FAILED (|r~|/|c~| "
                 << slab.energy().residual << ", eta_rel " << slab.relativeEta() << "); retrying" << std::endl;
       slab.rollback();
-      slab.setRetry(true);
-      change = slab.solve();
-      if (unhealthy())
-        throw std::runtime_error("TT Vlasov backend: the solve failed twice (slab " + std::to_string(state->slabOrdinal) + ", substep "
-                                 + std::to_string(substep + 1) + "); stopping rather than passing a bad f to Maxwell");
+      bool recovered = false;
+      if (slab.lastSolveReusedS())
+      {
+        // a reused S~ can be too stale: rebuild it and solve with normal settings before the expensive retry
+        std::cout << "TT Vlasov backend: the solve used a reused S~; rebuilding it" << std::endl;
+        slab.forbidReuseOnce();
+        change = slab.solve();
+        recovered = !unhealthy();
+        if (!recovered) { std::cout << "TT Vlasov backend: still FAILED with a rebuilt S~; retrying" << std::endl; slab.rollback(); }
+      }
+      if (!recovered)
+      {
+        slab.setRetry(true);
+        change = slab.solve();
+        if (unhealthy())
+          throw std::runtime_error("TT Vlasov backend: the solve failed twice (slab " + std::to_string(state->slabOrdinal) + ", substep "
+                                   + std::to_string(substep + 1) + "); stopping rather than passing a bad f to Maxwell");
+      }
     }
     state->lastChange = change;
     const double etaRel = slab.relativeEta();

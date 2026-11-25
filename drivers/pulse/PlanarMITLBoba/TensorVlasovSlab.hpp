@@ -128,6 +128,7 @@ public:
   /// E_x and B_y at (xPoints()(i), tPoints()(j)); compressed by an SVD (relative tolerance fieldTolerance)
   void setFields(const Mat &E, const Mat &B, double fieldTolerance = 1e-10)
   {
+    _E = E; _B = B;
     _fieldRanks[0] = _fields.fromGrid(0, E, fieldTolerance);
     _fieldRanks[1] = _fields.fromGrid(1, B, fieldTolerance);
     _fields.variation = 0.0;
@@ -190,6 +191,10 @@ public:
   void setMaxPasses(int passes) { _maxPasses = passes; }
   /// retry mode for the next solve, after a failed one: GMRES site solves, S tolerance <= 1e-5, no passes, cold start
   void setRetry(bool retry) { _retry = retry; }
+  /// the last solve used S~ f pairs reused from an earlier substep (CAMELLIA_EXPLICIT_S_REUSE_TOL / _FIELD_TOL)
+  bool lastSolveReusedS() const { return _reusedS; }
+  /// the next solve rebuilds S~'s f pairs (no reuse), with otherwise normal settings
+  void forbidReuseOnce() { _noReuse = true; }
   /// undo the last solve (solution, iterate), e.g. before a retry
   void rollback() { _solution = _solutionBefore; _iterate = _iterateBefore; _solved = _solvedBefore; }
   /// the last solve looks sound: residual below that of zero, finite eta
@@ -252,6 +257,11 @@ public:
     ex.energy = &_energy;
     ex.sCache = _sCache;
     ex.previousChange = _lastChange;   // S~ reuse (CAMELLIA_EXPLICIT_S_REUSE_TOL): how far f, and so the fields, moved
+    // ... and how far the sampled fields moved since the cached f pairs were built (also across slabs)
+    if (_sCache && _sCache->fieldE.rows() == _E.rows() && _sCache->fieldE.cols() == _E.cols() && _sCache->fieldB.rows() == _B.rows()
+        && _sCache->fieldB.cols() == _B.cols() && _sCache->fieldE.norm() > 0 && _sCache->fieldB.norm() > 0)
+      ex.fieldChange = std::max((_E - _sCache->fieldE).norm() / _sCache->fieldE.norm(), (_B - _sCache->fieldB).norm() / _sCache->fieldB.norm());
+    if (_noReuse) { ex.previousChange = -1; ex.fieldChange = -1; _noReuse = false; }
     // the staged stopping test (e_s <= theta eta) makes the energy report cheap: its CG stops once the bounds decide,
     // instead of running to convergence (25 s per substep at p = 2 on the production mesh); default theta = 0.2 unless
     // --explicitSchurTheta is set; PLANAR_MITL_TT_THETA=<value> overrides (0: off).  Up to two passes if e_s > theta eta.
@@ -266,7 +276,7 @@ public:
       ex.sTolerance = std::min(ex.sTolerance, 1e-5);
       ex.refinements = 0;
       ex.iterate = nullptr;
-      ex.previousChange = -1;   // never reuse S~ on a retry
+      ex.previousChange = -1; ex.fieldChange = -1;   // never reuse S~ on a retry
       _iterate = BlockVector();
       std::cout << "tt_slab: retry with GMRES site solves, S tolerance " << ex.sTolerance << ", no passes, cold start" << std::endl;
       _retry = false;
@@ -286,6 +296,8 @@ public:
       change = std::sqrt(std::max(0.0, ff - 2 * fg + gg) / ff);
     }
     _solution = solution; _solved = true; _lastChange = change;
+    _reusedS = _sCache && _sCache->fBuild > 0;
+    if (_sCache && _sCache->fBuild == 0) { _sCache->fieldE = _E; _sCache->fieldB = _B; }   // the fields the f pairs were built with
     std::cout << "tt_slab solve: fields rank " << _fieldRanks[0] << "," << _fieldRanks[1] << " inflow n " << _inflowDensity
               << " initial " << (_hasInitial ? "trace" : "zero") << " amen_tol " << ex.amen.tolerance << " rounding " << ex.tolerance
               << " |f| " << std::sqrt(ff) << " rel_change " << change
@@ -367,6 +379,8 @@ private:
   BlockVector _solutionBefore, _iterateBefore; bool _solvedBefore = false;
   std::shared_ptr<ExplicitSchurOptions::SCache> _sCache = std::make_shared<ExplicitSchurOptions::SCache>();
   double _lastChange = -1;   // the last solve's fixed-point change of f (-1: none yet in this slab)
+  Mat _E, _B;                // the sampled fields of the current substep
+  bool _reusedS = false, _noReuse = false;
   TTMatrix _gram;            // the test Gram block (field-independent), from this slab's first solve
   bool _haveGram = false;
   double _amenTolerance = 0, _roundingTolerance = 0;

@@ -103,10 +103,17 @@ struct ExplicitSchurOptions
     int lastPasses = -1;   // correction passes of the last solve (staged), -1 unknown
     double fChange = 0;    // sum of the fixed-point changes of f over the solves since the f pairs were built
     double fSTolerance = -1;   // the S tolerance the f pairs were built at (a retry builds at a tighter one)
+    // the sampled fields (E_x, B_y on the slab's (x, t) quadrature grid, in slab-relative coordinates) at that build;
+    // kept by the caller (TensorVlasovSlab), compared with the current fields to give fieldChange below
+    Eigen::MatrixXd fieldE, fieldB;
   };
   // S~ reuse (in): the relative fixed-point change of f in the previous solve of this slab (-1: none, e.g. a slab's
   // first substep or a retry).  The fields of this solve come from that f, so it measures how far the f-block of B moved.
   double previousChange = -1;
+  // S~ reuse (in): max over E_x, B_y of the relative L2 change of the sampled fields since the cached f pairs were built
+  // (-1: unknown).  B's f block is linear in the fields, so this measures directly what the cached pairs miss; unlike
+  // previousChange it is available at a slab's first substeps (whose f change is 1 by convention).
+  double fieldChange = -1;
   std::shared_ptr<SCache> sCache;
   // > 0: a separate Lanczos run (from c~) for lambda_min/max at setup.  0 (default): the Ritz values come from the
   // CG runs of the e_s estimate themselves (no extra applies); the bounds decide only after energyCGMinSteps steps,
@@ -928,12 +935,18 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
     const bool shapeOK = C.fDiag.size() == diag[fBlock].size() && C.fBuild >= 0 && !C.fPacked.empty() && C.fSTolerance == opt.sTolerance;
     const double change = opt.previousChange >= 0 ? C.fChange + opt.previousChange : -1.0;
     const bool lastReuseClean = C.fBuild == 0 || C.lastPasses == 0;
-    reuseF = shapeOK && change >= 0 && change < reuseTol && lastReuseClean;
+    // CAMELLIA_EXPLICIT_S_REUSE_FIELD_TOL (default 0.01; 0: off): also reuse when the fields moved less than this since
+    // the build, which covers a slab's first substeps (from the previous slab's last build)
+    const double fieldTol = std::getenv("CAMELLIA_EXPLICIT_S_REUSE_FIELD_TOL") ? std::atof(std::getenv("CAMELLIA_EXPLICIT_S_REUSE_FIELD_TOL")) : 0.01;
+    const bool byChange = change >= 0 && change < reuseTol;
+    const bool byField = fieldTol > 0 && opt.fieldChange >= 0 && opt.fieldChange < fieldTol;
+    reuseF = shapeOK && lastReuseClean && (byChange || byField);
     const double diagChange = C.fDiag.size() == diag[fBlock].size() ? (diag[fBlock] - C.fDiag).norm() / std::max(1e-300, C.fDiag.norm()) : -1.0;
-    std::cout << "explicit_S reuse: f change since build " << change << " (tol " << reuseTol << "; diagonal change " << diagChange
+    std::cout << "explicit_S reuse: f change since build " << change << " (tol " << reuseTol << "), field change " << opt.fieldChange
+              << " (tol " << fieldTol << "; diagonal change " << diagChange
               << "), last solve " << (C.fBuild < 0 ? std::string("none") : (C.fBuild == 0 ? std::string("built") : "reused " + std::to_string(C.fBuild) + "x"))
               << ", passes " << C.lastPasses << (shapeOK ? "" : ", no matching cache") << " -> " << (reuseF ? "REUSE f pairs" : "rebuild f pairs") << std::endl;
-    if (reuseF) { pf[fBlock] = C.fScaling; C.fChange = change; }
+    if (reuseF) { pf[fBlock] = C.fScaling; if (change >= 0) C.fChange = change; }
   }
   // CAMELLIA_EXPLICIT_S_SCALING_RATIO_TOL=<tol>: refine the rank-one scaling by a TT fit R_a of the O(1) ratio
   // d^-1/2 / (rank-one scaling) at relative tolerance tol, so P_a = (rank-one) o R_a ~ d^-1/2 entrywise (11-21: at
