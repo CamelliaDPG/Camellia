@@ -562,7 +562,8 @@ inline TTMatrix outflowFaceGram(const std::vector<Axis> &axes, const TestNormWei
 
 inline System assemble(const std::vector<Axis> &axes, const LorentzFactors &h,
                        double qOverM, double Ex, double By, const TestNormWeight &norm, double tolerance,
-                       const OutflowFaces &outflow = {}, bool operators = true, bool transportOperator = true)
+                       const OutflowFaces &outflow = {}, bool operators = true, bool transportOperator = true,
+                       const TTMatrix *cachedGram = nullptr)
 {
   // operators = false: the layout only (names, sizes, layouts, and the trace blocks, which are cheap); the Gram,
   // transport and volume blocks are zero placeholders.  For solvers that form their element operators themselves
@@ -571,6 +572,8 @@ inline System assemble(const std::vector<Axis> &axes, const LorentzFactors &h,
   // volume = -T^T F is summed directly, term by term: each transport term is a Kronecker product, so its contribution
   // is the Kronecker product of the 1D (test x field) matrices X_d^T diag(w_d c_d) Phi_d.  This skips forming and
   // rounding T (points x test modes), which took ~36 s per substep, serially, at p = 4 L1 (11-24).
+  // cachedGram: the test Gram block from an earlier call with the same axes and norm (it does not depend on the
+  // fields); with the separable norm it is then not rebuilt (~16 s per substep at p = 4 L1, serial, 11-25).
   boba::Array<host_matrix, 4> evaluation, fieldEvaluation;
   Sizes testSizes, fieldSizes, pointSizes;
   for (size_t d = 0; d < 4; ++d)
@@ -593,7 +596,9 @@ inline System assemble(const std::vector<Axis> &axes, const LorentzFactors &h,
   else
   {
   // Graph-norm L^2 term: a weighted test mass matrix, alpha_K constant on each element (TestNormWeight).
-  auto mass = weightedTestMass(axes, testNormWeightTerms(axes, norm), tolerance);
+  const bool reuseGram = cachedGram != nullptr && norm.separable;
+  TTMatrix mass;
+  if (!reuseGram) mass = weightedTestMass(axes, testNormWeightTerms(axes, norm), tolerance);
   // field: -1 none, 0 E_x, 1 B_y: the (x, t) profile (FieldProfile) multiplies the x and t weights
   const auto &profile = fieldProfile();
   auto term = [&](size_t derivativeAxis, const Eigen::VectorXd &ux,
@@ -614,41 +619,75 @@ inline System assemble(const std::vector<Axis> &axes, const LorentzFactors &h,
   const Eigen::VectorXd onesZ = Eigen::VectorXd::Ones(axes[3].points.size());
   if (!transportOperator && norm.separable)
   {
-    // the field block directly (see above); same terms, same order, same rounding points as the T loop below
-    auto volumeTerm = [&](size_t derivativeAxis, const Eigen::VectorXd &ux, const Eigen::VectorXd &uz,
-                          double coefficient, int field = -1, int r = 0) {
-      boba::Array<host_matrix, 4> factors;
-      for (size_t d = 0; d < 4; ++d)
-      {
-        Eigen::VectorXd weight = axes[d].weights;   // sqrt(w) from T's factor times sqrt(w) from F's
-        if (d == 2) { weight.array() *= ux.array(); }
-        if (d == 3) { weight.array() *= uz.array(); }
-        if (field >= 0 && profile.varying() && d < 2) { weight.array() *= profile.values(axes[d].points, field, int(d), r).array(); }
-        const Eigen::MatrixXd &X = d == derivativeAxis ? axes[d].derivative : axes[d].test;
-        factors[d] = hostMatrix(Eigen::MatrixXd(X.transpose() * weight.asDiagonal() * axes[d].field));
-      }
-      return (-coefficient) * boba::make_ttm_from_matrices<4, host_space, double>(factors);
-    };
-    volume = volumeTerm(1, onesX, onesZ, 1.0);
-    if (Ex != 0.0) { for (int r = 0; r < profile.rank(0); ++r) volume += volumeTerm(2, onesX, onesZ, qOverM * Ex, 0, r); }
-    for (Eigen::Index k = 0; k < h.left.cols(); ++k)
+    // The field block directly (see above), as one structured TT.  Every term's x and t factors depend only on its
+    // type and field-profile index r, its u_x and u_z factors only on its type and Lorentz-factor index k, so the sum is
+    // a TT with exact bonds (x|t) = sum over types of the profile ranks, (t|u_x) = the number of types, (u_x|u_z) = sum
+    // over types of the k ranges; rounded once.  (Adding ~300 rank-one terms with a rounding per k took ~18 s per
+    // substep at p = 4 L1, 11-25.)
+    // type: its derivative axis, field, coefficient, and its (u_x, u_z) weight pairs over k
+    struct Type { size_t derivativeAxis; int field; double coefficient; std::vector<std::pair<Eigen::VectorXd, Eigen::VectorXd>> u; };
+    std::vector<Type> types;
+    types.push_back({1, -1, 1.0, {{onesX, onesZ}}});
+    if (Ex != 0.0) types.push_back({2, 0, qOverM * Ex, {{onesX, onesZ}}});
     {
-      Eigen::VectorXd vx = h.left.col(k).array() * axes[2].points.array();
-      Eigen::VectorXd vz = h.right.col(k).array() * axes[3].points.array();
-      volume += volumeTerm(0, vx, h.right.col(k), 1.0);
-      if (By != 0.0)
+      Type vxType{0, -1, 1.0, {}}, byU{2, 1, -qOverM * By, {}}, byZ{3, 1, qOverM * By, {}};
+      for (Eigen::Index k = 0; k < h.left.cols(); ++k)
       {
-        for (int r = 0; r < profile.rank(1); ++r)
-        {
-          volume += volumeTerm(2, h.left.col(k), vz, -qOverM * By, 1, r);
-          volume += volumeTerm(3, vx, h.right.col(k), qOverM * By, 1, r);
-        }
+        const Eigen::VectorXd vx = h.left.col(k).array() * axes[2].points.array();
+        const Eigen::VectorXd vz = h.right.col(k).array() * axes[3].points.array();
+        vxType.u.push_back({vx, h.right.col(k)});
+        byU.u.push_back({h.left.col(k), vz});
+        byZ.u.push_back({vx, h.right.col(k)});
       }
-      DpgBoba::round(volume, tolerance);
+      types.push_back(vxType);
+      if (By != 0.0) { types.push_back(byU); types.push_back(byZ); }
     }
+    // the 1D factor X_d^T diag(w_d c) Phi_d (test x field), X_d the derivative in the type's derivative direction
+    auto factor = [&](size_t d, size_t derivativeAxis, const Eigen::VectorXd &c) {
+      const Eigen::MatrixXd &X = d == derivativeAxis ? axes[d].derivative : axes[d].test;
+      return Eigen::MatrixXd(X.transpose() * (axes[d].weights.array() * c.array()).matrix().asDiagonal() * axes[d].field);
+    };
+    auto profileOrOnes = [&](size_t d, int field, int r) -> Eigen::VectorXd {
+      if (field >= 0 && profile.varying()) return profile.values(axes[d].points, field, int(d), r);
+      return Eigen::VectorXd::Ones(axes[d].points.size());
+    };
+    const size_t nT = types.size();
+    std::vector<int> rCount(nT); std::vector<size_t> r0(nT + 1, 0), k0(nT + 1, 0);
+    for (size_t a = 0; a < nT; ++a)
+    {
+      rCount[a] = (types[a].field >= 0 && profile.varying()) ? profile.rank(types[a].field) : 1;
+      r0[a + 1] = r0[a] + size_t(rCount[a]); k0[a + 1] = k0[a] + types[a].u.size();
+    }
+    const std::array<size_t, 5> bond = {1, r0[nT], nT, k0[nT], 1};
+    TTMatrix V(testSizes, fieldSizes);
+    for (size_t d = 0; d < 4; ++d) { V.cores[d].resize({bond[d], testSizes[d], fieldSizes[d], bond[d + 1]}); V.cores[d].fill_with_zeros(); }
+    auto put = [&](size_t d, size_t left, size_t right, const Eigen::MatrixXd &M, double scale) {
+      auto v = V.cores[d].view();
+      for (Eigen::Index j = 0; j < M.cols(); ++j) for (Eigen::Index i = 0; i < M.rows(); ++i) v({left, size_t(i), size_t(j), right}) += scale * M(i, j);
+    };
+    for (size_t a = 0; a < nT; ++a)
+    {
+      const Type &T = types[a];
+      for (int r = 0; r < rCount[a]; ++r)
+      {
+        put(0, 0, r0[a] + size_t(r), factor(0, T.derivativeAxis, profileOrOnes(0, T.field, r)), 1.0);
+        put(1, r0[a] + size_t(r), a, factor(1, T.derivativeAxis, profileOrOnes(1, T.field, r)), -T.coefficient);   // volume = -sum
+      }
+      for (size_t k = 0; k < T.u.size(); ++k)
+      {
+        put(2, a, k0[a] + k, factor(2, T.derivativeAxis, T.u[k].first), 1.0);
+        put(3, k0[a] + k, 0, factor(3, T.derivativeAxis, T.u[k].second), 1.0);
+      }
+    }
+    volume = V;
+    DpgBoba::round(volume, tolerance);
     transport = zero_tt_matrix<4>(pointSizes, testSizes);
-    gram = mass + separableStiffness(axes, norm, tolerance); if (norm.marching()) gram += outflowFaceGram(axes, norm, tolerance);
-    DpgBoba::round(gram, tolerance);
+    if (reuseGram) gram = *cachedGram;
+    else
+    {
+      gram = mass + separableStiffness(axes, norm, tolerance); if (norm.marching()) gram += outflowFaceGram(axes, norm, tolerance);
+      DpgBoba::round(gram, tolerance);
+    }
   }
   else
   {
@@ -669,9 +708,13 @@ inline System assemble(const std::vector<Axis> &axes, const LorentzFactors &h,
     }
     DpgBoba::round(transport, tolerance);
   }
-  if (norm.separable) { gram = mass + separableStiffness(axes, norm, tolerance); if (norm.marching()) gram += outflowFaceGram(axes, norm, tolerance); }
-  else gram = transport.transpose() * transport + mass;
-  DpgBoba::round(gram, tolerance);
+  if (reuseGram) gram = *cachedGram;
+  else
+  {
+    if (norm.separable) { gram = mass + separableStiffness(axes, norm, tolerance); if (norm.marching()) gram += outflowFaceGram(axes, norm, tolerance); }
+    else gram = transport.transpose() * transport + mass;
+    DpgBoba::round(gram, tolerance);
+  }
   volume = -1.0 * (transport.transpose() * fieldValues);
   DpgBoba::round(volume, tolerance);
   }

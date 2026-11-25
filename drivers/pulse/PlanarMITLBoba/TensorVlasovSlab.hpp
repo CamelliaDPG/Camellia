@@ -223,8 +223,11 @@ public:
     // PLANAR_MITL_TT_TRANSPORT_OPERATOR=1 (the previous path, for comparison)
     const bool transportOperator = std::getenv("PLANAR_MITL_TT_TRANSPORT_OPERATOR") != nullptr;
     const auto ta = clock::now();
+    // the test Gram block is field-independent: built on this slab's first solve, reused after (separable norm)
     auto system = assemble(_axes, *_h, _problem.qOverM, _problem.Ex, _problem.By, _norm, _problem.svdTolerance,
-                           OutflowFaces{freeOutflow, freeOutflow}, needOperators, transportOperator || !_norm.separable);
+                           OutflowFaces{freeOutflow, freeOutflow}, needOperators, transportOperator || !_norm.separable,
+                           _haveGram ? &_gram : nullptr);
+    if (needOperators && _norm.separable && !_haveGram) { _gram = system.matrix({0, 0}); _haveGram = true; }
     std::cout << "tt_slab assemble " << std::chrono::duration<double>(clock::now() - ta).count() << " s (B_f ranks "
               << system.matrix({0, 1}).ranks_string() << (transportOperator ? ", via T" : ", direct") << ")" << std::endl;
     auto rhs = inflowRHS(system, _axes, *_h, _problem);
@@ -364,6 +367,8 @@ private:
   BlockVector _solutionBefore, _iterateBefore; bool _solvedBefore = false;
   std::shared_ptr<ExplicitSchurOptions::SCache> _sCache = std::make_shared<ExplicitSchurOptions::SCache>();
   double _lastChange = -1;   // the last solve's fixed-point change of f (-1: none yet in this slab)
+  TTMatrix _gram;            // the test Gram block (field-independent), from this slab's first solve
+  bool _haveGram = false;
   double _amenTolerance = 0, _roundingTolerance = 0;
   std::vector<std::string> _names;
 };
