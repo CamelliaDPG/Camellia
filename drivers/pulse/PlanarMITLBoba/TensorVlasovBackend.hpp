@@ -12,7 +12,9 @@
 #include "TensorVlasovMomentSampling1D2V.h"
 #include "VlasovSpaceTimeFormulation.h"
 
+#include <filesystem>
 #include <functional>
+#include <sstream>
 #include <memory>
 #include <set>
 
@@ -247,16 +249,44 @@ makeTensorVlasovBackend(std::shared_ptr<TensorVlasovBackendState> state)
       slab.setSolveTolerances(amenFinal * scale, roundFinal * scale);
       state->lastAmenTol = amenFinal * scale;
     }
-    // PLANAR_MITL_TT_DUMP=<slab>:<substep>:<dir> (substep 1-based): write this solve's inputs for a standalone replay
+    // PLANAR_MITL_TT_DUMP=<slab>:<substep>:<dir> (substep 1-based): write this solve's inputs for a standalone replay;
+    // or <slab>:<substep>[,<slab>:<substep>...]@<base>: one dump per listed substep, in <base>/s<slab>k<substep>
+    // (the replay benchmark set, 11-26 audit A.1).  The dump carries the AMEn and rounding tolerances the error control
+    // set for this solve and the S~ cache's grown sketch sizes, so a replay solves the same problem the same way.
     if (const char *dumpEnv = std::getenv("PLANAR_MITL_TT_DUMP"))
     {
-      int ds = -1, dk = -1; char dir[4096] = {0};
-      if (std::sscanf(dumpEnv, "%d:%d:%4095s", &ds, &dk, dir) == 3 && ds == state->slabOrdinal && dk == substep + 1)
+      std::string spec(dumpEnv), dir;
+      bool hit = false;
+      const auto at = spec.find('@');
+      if (at != std::string::npos)
+      {
+        std::stringstream list(spec.substr(0, at)); std::string item;
+        while (std::getline(list, item, ','))
+        {
+          int ds = -1, dk = -1;
+          if (std::sscanf(item.c_str(), "%d:%d", &ds, &dk) == 2 && ds == state->slabOrdinal && dk == substep + 1) hit = true;
+        }
+        if (hit)
+        {
+          dir = spec.substr(at + 1) + "/s" + std::to_string(state->slabOrdinal) + "k" + std::to_string(substep + 1);
+          std::filesystem::create_directories(dir);
+        }
+      }
+      else
+      {
+        int ds = -1, dk = -1; char d[4096] = {0};
+        if (std::sscanf(dumpEnv, "%d:%d:%4095s", &ds, &dk, d) == 3 && ds == state->slabOrdinal && dk == substep + 1) { hit = true; dir = d; }
+      }
+      if (hit)
       {
         std::ostringstream meta;
+        const auto tol = slab.solveTolerances();
         meta << std::setprecision(17) << "c " << state->problem.c << "\nqOverM " << state->problem.qOverM << "\ninflowU0 "
              << state->problem.inflowU0 << "\ninflowSigma " << state->problem.inflowSigma << "\namenScale " << state->amenScale
-             << "\nlastChange " << state->lastChange << "\nttArgs " << state->ttArgs << "\n";
+             << "\nlastChange " << state->lastChange << "\namenTol " << tol.first << "\nroundTol " << tol.second << "\n";
+        if (state->sCache)
+          for (const auto &kv : state->sCache->sketch) meta << "sketch " << kv.first.first << " " << kv.first.second << " " << kv.second << "\n";
+        meta << "ttArgs " << state->ttArgs << "\n";
         slab.dump(dir, Ex, By, meta.str());
       }
     }

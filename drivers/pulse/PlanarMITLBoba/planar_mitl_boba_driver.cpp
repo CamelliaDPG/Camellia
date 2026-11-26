@@ -360,14 +360,18 @@ int runSlabReplay(int argc, char **argv)
   ComparisonProblem problem;
   const int parsed = problem.parse(argc, argv, "tensor");
   if (parsed) return parsed == 2 ? 0 : parsed;
+  double dumpAmenTol = 0, dumpRoundTol = 0;
+  std::vector<std::array<size_t, 3>> dumpSketch;   // (block a, block b, sketch size) of the S~ cache at the dump
   {
     std::ifstream meta(dir + "/meta.txt"); std::string key;
     while (meta >> key)
     {
       if (key == "ttArgs") { std::string rest; std::getline(meta, rest); continue; }
+      if (key == "sketch") { std::array<size_t, 3> e{}; meta >> e[0] >> e[1] >> e[2]; dumpSketch.push_back(e); continue; }
       double v; meta >> v;
       if (key == "c") problem.c = v; else if (key == "qOverM") problem.qOverM = v;
       else if (key == "inflowU0") problem.inflowU0 = v; else if (key == "inflowSigma") problem.inflowSigma = v;
+      else if (key == "amenTol") dumpAmenTol = v; else if (key == "roundTol") dumpRoundTol = v;
     }
   }
   std::ifstream in(dir + "/slab.bin", std::ios::binary);
@@ -455,7 +459,13 @@ int runSlabReplay(int argc, char **argv)
     }
   }
   if (blocks > 0 && !std::getenv("PLANAR_MITL_REPLAY_COLD")) slab.setIterate(iterate);
+  // the coupled run's tolerances and sketch sizes for this solve (dumps from 11-26 on), unless overridden
+  if (dumpAmenTol > 0) slab.setSolveTolerances(dumpAmenTol, dumpRoundTol);
   if (const char *t = std::getenv("PLANAR_MITL_REPLAY_AMEN_TOL")) slab.setSolveTolerances(std::atof(t), 0.1 * std::atof(t));
+  if (!std::getenv("PLANAR_MITL_REPLAY_FRESH_SKETCH"))
+    for (const auto &e : dumpSketch) slab.sCache()->sketch[{e[0], e[1]}] = e[2];
+  std::cout << "replay: AMEn tolerance " << slab.solveTolerances().first << ", rounding " << slab.solveTolerances().second
+            << ", sketch sizes from the dump " << dumpSketch.size() << std::endl;
   slab.solve();
   const auto &en = slab.energy();
   std::cout << std::setprecision(6) << "replay result: |r~|/|c~| " << en.residual << " eta_rel " << slab.relativeEta() << " e_s/eta "

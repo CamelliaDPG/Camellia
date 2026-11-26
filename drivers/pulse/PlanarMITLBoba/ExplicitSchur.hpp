@@ -13,6 +13,7 @@
 //      eps = G^{-1}(l - B x) element-locally.
 // Everything is in the four-mode layout of System (trial blocks: field cell*nbF; flux normal: interior faces; flux
 // other directions: cell*nbJ), so the result plugs into the existing residual check and output.
+#include <ctime>
 #include "SchurChebyshev.hpp"
 #include <fstream>
 #include <iomanip>
@@ -106,6 +107,11 @@ struct ExplicitSchurOptions
     // the sampled fields (E_x, B_y on the slab's (x, t) quadrature grid, in slab-relative coordinates) at that build;
     // kept by the caller (TensorVlasovSlab), compared with the current fields to give fieldChange below
     Eigen::MatrixXd fieldE, fieldB;
+    // D (field-independent) in TT form with its rank-one fit w, cached under the key
+    std::shared_ptr<TTVector> dTT; std::array<Eigen::VectorXd, 4> dW;
+    // the scaling P of every block from the slab's first solve (the exact Jacobi diagonal moves ~0.3-0.5% between
+    // substeps, 11-26 audit); later solves of the slab reuse it and skip the dense element loop (fast rhs)
+    std::vector<std::array<Eigen::VectorXd, 4>> pfAll;
   };
   // S~ reuse (in): the relative fixed-point change of f in the previous solve of this slab (-1: none, e.g. a slab's
   // first substep or a retry).  The fields of this solve come from that f, so it measures how far the f-block of B moved.
@@ -138,6 +144,9 @@ struct ExplicitSchurOptions
 namespace ExplicitSchurDetail
 {
 using Mat = Eigen::MatrixXd;
+
+/// process CPU time in seconds (all threads), for the cpu column beside the phase wall times
+inline double cpuSeconds() { return double(std::clock()) / double(CLOCKS_PER_SEC); }
 
 /// current and peak resident set size (GB) of this process, from /proc/self/status (0 if unavailable)
 inline std::pair<double, double> rssGB()
@@ -678,7 +687,7 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
   using namespace ExplicitSchurDetail;
   using clock = std::chrono::steady_clock;
   auto seconds = [](clock::time_point t) { return std::chrono::duration<double>(clock::now() - t).count(); };
-  const auto t0 = clock::now();
+  const auto t0 = clock::now(); const double cpu0 = ExplicitSchurDetail::cpuSeconds();
   if (!norm.separable) throw std::invalid_argument("explicit Schur complement: requires the separable (N5) test norm");
   std::array<size_t, 4> cells, nbT, nbF, nbJ, nq;
   for (size_t d = 0; d < 4; ++d)
@@ -874,9 +883,80 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
   const Eigen::VectorXd lFull = toFull(rhs(0));
   // c = B^T G^{-1} l and the exact Jacobi diagonal of S, element-locally
   std::vector<Eigen::VectorXd> cFull(nt);
-  const auto tRhs = clock::now();
+  const auto tRhs = clock::now(); const double cpuRhs = cpuSeconds();
   std::cout << "explicit_S setup before the element loops " << seconds(t0) << " s" << std::endl;
   for (size_t a = 0; a < nt; ++a) cFull[a] = Eigen::VectorXd::Zero(fullSize[a]);
+  // Fast rhs (11-26 audit B.1): after a slab's first solve, keep that solve's scaling P and form c = B^T G^{-1} l with
+  // the sum-factorized element apply (G^{-1} by fast diagonalization, B^T in factored form) instead of the dense
+  // element matrices Z = D^1/2 V^T B, which are needed only for the exact Jacobi diagonal.  The diagonal is still
+  // computed on a slab's first solve, on a retry, and for the options that read it.  CAMELLIA_EXPLICIT_S_FAST_RHS=0: off.
+  const bool fastRhs = opt.sCache && opt.previousChange >= 0 && opt.sCache->pfAll.size() == nt
+                       && !(std::getenv("CAMELLIA_EXPLICIT_S_FAST_RHS") && std::string(std::getenv("CAMELLIA_EXPLICIT_S_FAST_RHS")) == "0")
+                       && !std::getenv("CAMELLIA_EXPLICIT_S_SCALING_RATIO_TOL") && !std::getenv("CAMELLIA_EXPLICIT_S_SCALING_LANCZOS");
+  bool diagValid = !fastRhs;
+  if (fastRhs)
+  {
+    std::vector<std::vector<Mat>> Vg0(groups.size());
+    for (size_t g = 0; g < groups.size(); ++g)
+    {
+      if (groups[g].terms.empty()) continue;
+      Vg0[g].resize(cells[2] * cells[3]);
+      for (size_t j = 0; j < cells[3]; ++j)
+        for (size_t i = 0; i < cells[2]; ++i)
+        {
+          Mat V;
+          for (const auto &t : groups[g].terms)
+          {
+            Mat term = (-t.coefficient) * kron(cellBlock(t.Q3, 3, j, nbT[3], nbF[3]), cellBlock(t.Q2, 2, i, nbT[2], nbF[2]));
+            if (V.size() == 0) V = term; else V += term;
+          }
+          Vg0[g][i + cells[2] * j] = V;
+        }
+    }
+    const Eigen::Index nT01 = Eigen::Index(nbT[0] * nbT[1]), nT23 = Eigen::Index(nbT[2] * nbT[3]);
+    const Eigen::Index nF01 = Eigen::Index(nbF[0] * nbF[1]), nF23 = Eigen::Index(nbF[2] * nbF[3]);
+    std::vector<std::vector<Eigen::VectorXd>> cT(nThreads);
+    for (int t = 1; t < nThreads; ++t) for (size_t a = 0; a < nt; ++a) cT[t].push_back(Eigen::VectorXd::Zero(fullSize[a]));
+    parallelForEachElement([&](const std::array<size_t, 4> &c, int t) {
+      auto &cAcc = t == 0 ? cFull : cT[t];
+      Eigen::VectorXd lK(nlocT); for (size_t il = 0; il < nlocT; ++il) lK(il) = lFull(testIndex(c, il));
+      const Eigen::VectorXd w = separableGramSolve(*sep, classOf(c), Mat(lK));
+      for (size_t a = 0; a < nt; ++a)
+      {
+        Eigen::VectorXd y;
+        if (blocks[a].normal < 0)
+        {
+          Eigen::Map<const Mat> W(w.data(), nT01, nT23); Mat Y = Mat::Zero(nF01, nF23);
+          for (size_t g = 0; g < groups.size(); ++g)
+          {
+            if (groups[g].terms.empty()) continue;
+            const Mat XT = kron(cellBlock(groups[g].Q1, 1, c[1], nbT[1], nbF[1]), cellBlock(groups[g].Q0, 0, c[0], nbT[0], nbF[0]));
+            Y.noalias() += XT.transpose() * W * Vg0[g][c[2] + cells[2] * c[3]];
+          }
+          y = Eigen::Map<const Eigen::VectorXd>(Y.data(), Y.size());
+        }
+        else
+        {
+          const size_t nd = size_t(blocks[a].normal); std::array<Mat, 4> f;
+          for (size_t d = 0; d < 4; ++d)
+            f[d] = d == nd ? Mat(normalFaceFactor(blocks[a], d, c[d]).transpose()) : Mat(cellBlock(traceMass[d], d, c[d], nbT[d], nbJ[d]).transpose());
+          y = kroneckerApply(f, Mat(w));
+        }
+        for (size_t il = 0; il < blocks[a].localSize(); ++il)
+        {
+          const long g = globalLinear(a, c, localIndex(blocks[a].nLocal, il));
+          if (g >= 0) cAcc[a](g) += y(Eigen::Index(il));
+        }
+      }
+    });
+    for (int t = 1; t < nThreads; ++t) for (size_t a = 0; a < nt; ++a) cFull[a] += cT[t][a];
+  }
+  // CAMELLIA_EXPLICIT_S_FAST_RHS_CHECK=1: also run the dense loop and report the difference of the two c's
+  const bool checkFast = fastRhs && std::getenv("CAMELLIA_EXPLICIT_S_FAST_RHS_CHECK") != nullptr;
+  std::vector<Eigen::VectorXd> cFast;
+  if (checkFast) { cFast = cFull; for (size_t a = 0; a < nt; ++a) cFull[a].setZero(); }
+  if (!fastRhs || checkFast)
+  {
   // trace dofs are shared by neighbouring elements: per-thread accumulators (thread 0 writes cFull, diag directly)
   std::vector<std::vector<Eigen::VectorXd>> cT(nThreads), dT(nThreads);
   for (int t = 1; t < nThreads; ++t)
@@ -899,10 +979,20 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
   });
   for (int t = 1; t < nThreads; ++t) for (size_t a = 0; a < nt; ++a) { cFull[a] += cT[t][a]; diag[a] += dT[t][a]; }
   std::vector<std::vector<Eigen::VectorXd>>().swap(cT); std::vector<std::vector<Eigen::VectorXd>>().swap(dT);
-  std::cout << "explicit_S rhs + jacobi element loop " << seconds(tRhs) << " s" << std::endl;
+  }
+  if (checkFast)
+  {
+    double num = 0, den = 0;
+    for (size_t a = 0; a < nt; ++a) { num += (cFast[a] - cFull[a]).squaredNorm(); den += cFull[a].squaredNorm(); }
+    std::cout << "explicit_S fast rhs check: |c_fast - c_dense| / |c_dense| = " << std::sqrt(num / std::max(1e-300, den)) << std::endl;
+  }
+  std::cout << "explicit_S " << (fastRhs ? "rhs (sum-factorized, cached scaling)" : "rhs + jacobi element loop") << " " << seconds(tRhs)
+            << " s cpu " << cpuSeconds() - cpuRhs << " s" << std::endl;
   reportMemory("after rhs + jacobi");
   // --- scaling P ~ D^{-1/2} (rank-one Kronecker fit of log d over the four modes), S~ = P S P
   std::vector<std::array<Eigen::VectorXd, 4>> pf(nt);
+  if (fastRhs) pf = opt.sCache->pfAll;
+  else
   for (size_t a = 0; a < nt; ++a)
   {
     std::array<size_t, 4> n = blocks[a].global; std::array<size_t, 4> stride{1, n[0], n[0] * n[1], n[0] * n[1] * n[2]};
@@ -915,6 +1005,7 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
       pf[a][d] = (-0.5 * (e.array() + mean / 4.0)).exp().matrix();
     }
   }
+  if (opt.sCache && !fastRhs) opt.sCache->pfAll = pf;
   // --- S~ reuse (CAMELLIA_EXPLICIT_S_REUSE_TOL=<tol>, default 0.15; 0: off): reuse the f-f and f-trace pairs and their
   // scaling from an earlier substep if the fixed-point changes of f since they were built (previousChange, summed) stay
   // below tol, the last solve on a reused S~ needed no correction pass, and the S tolerance is the same (not a retry).
@@ -941,7 +1032,7 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
     const bool byChange = change >= 0 && change < reuseTol;
     const bool byField = fieldTol > 0 && opt.fieldChange >= 0 && opt.fieldChange < fieldTol;
     reuseF = shapeOK && lastReuseClean && (byChange || byField);
-    const double diagChange = C.fDiag.size() == diag[fBlock].size() ? (diag[fBlock] - C.fDiag).norm() / std::max(1e-300, C.fDiag.norm()) : -1.0;
+    const double diagChange = diagValid && C.fDiag.size() == diag[fBlock].size() ? (diag[fBlock] - C.fDiag).norm() / std::max(1e-300, C.fDiag.norm()) : -1.0;
     std::cout << "explicit_S reuse: f change since build " << change << " (tol " << reuseTol << "), field change " << opt.fieldChange
               << " (tol " << fieldTol << "; diagonal change " << diagChange
               << "), last solve " << (C.fBuild < 0 ? std::string("none") : (C.fBuild == 0 ? std::string("built") : "reused " + std::to_string(C.fBuild) + "x"))
@@ -1036,27 +1127,35 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
     for (size_t d = 0; d < 4; ++d)
     {
       k << "|a" << d << ':' << axes[d].points.size() << ',' << nbT[d] << ',' << nbF[d] << ',' << nbJ[d];
-      for (double v : axes[d].vertices) k << ',' << v - axes[d].vertices.front();
+      // vertices relative to the first, as fractions of the axis span rounded to 1e-9, and the span to 12 digits:
+      // t0 + dt differs from slab to slab in the last bits, and the raw differences at 17 digits changed the key at
+      // the start of 20 of 25 slabs (clearing the trace-trace blocks and the reusable f pairs; 11-26 audit B.2)
+      const double span = axes[d].vertices.back() - axes[d].vertices.front();
+      k << std::setprecision(12) << ",span" << span << std::setprecision(17);
+      for (double v : axes[d].vertices) k << ',' << std::llround(1e9 * (v - axes[d].vertices.front()) / span);
     }
     if (opt.sCache->key != k.str())
-    { opt.sCache->blocks.clear(); opt.sCache->packed.clear(); opt.sCache->fPacked.clear(); opt.sCache->fBuild = -1; opt.sCache->key = k.str(); }
+    { opt.sCache->blocks.clear(); opt.sCache->packed.clear(); opt.sCache->fPacked.clear(); opt.sCache->fBuild = -1; opt.sCache->dTT.reset(); opt.sCache->key = k.str(); }
   }
   auto cachedTracePair = [&](size_t a, size_t b) {
     return useSCache && blocks[a].normal >= 0 && blocks[b].normal >= 0;
   };
   if (buildMode == "tt" || buildMode == "compare")
   {
-    const auto tb0 = clock::now();
+    const auto tb0 = clock::now(); const double cpuB = ExplicitSchurDetail::cpuSeconds();
     const Sizes tsz = system.sizes[0];
+    const double dTol = std::getenv("CAMELLIA_EXPLICIT_S_DTOL") ? std::atof(std::getenv("CAMELLIA_EXPLICIT_S_DTOL")) : 1e-2 * opt.sTolerance;
+    TTVector dTT; std::array<Eigen::VectorXd, 4> wf;
+    if (useSCache && opt.sCache->dTT) { dTT = *opt.sCache->dTT; wf = opt.sCache->dW; std::cout << "explicit_S tt-build D from the S cache" << std::endl; }
+    else
+    {
     Eigen::VectorXd dFull(tsz[0] * tsz[1] * tsz[2] * tsz[3]);
     forEachElement([&](const std::array<size_t, 4> &c) {
       const Eigen::VectorXd &dK = sep->diagonal[classOf(c)];
       for (size_t il = 0; il < nlocT; ++il) dFull(testIndex(c, il)) = dK(il);
     });
-    const double dTol = std::getenv("CAMELLIA_EXPLICIT_S_DTOL") ? std::atof(std::getenv("CAMELLIA_EXPLICIT_S_DTOL")) : 1e-2 * opt.sTolerance;
     // D spans orders of magnitude over a graded mesh: compress D w, w a rank-one Kronecker fit of 1/D (log-mean per
     // mode index), so the truncation sees O(1) entries everywhere; fold 1/w back into the cores (exact, rank one)
-    std::array<Eigen::VectorXd, 4> wf;
     {
       const Eigen::ArrayXd L = dFull.array().max(1e-300).log(); const double mean = L.mean();
       std::array<size_t, 4> stride{1, tsz[0], tsz[0] * tsz[1], tsz[0] * tsz[1] * tsz[2]};
@@ -1070,9 +1169,11 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
       for (Eigen::Index g = 0; g < dFull.size(); ++g)
       { double w = 1; size_t q = size_t(g); for (size_t d = 0; d < 4; ++d) { w *= wf[d](q % tsz[d]); q /= tsz[d]; } dFull(g) *= w; }
     }
-    TTVector dTT = toTT(dFull, tsz, dTol);
+    dTT = toTT(dFull, tsz, dTol);
     Eigen::VectorXd().swap(dFull);
     std::cout << "explicit_S tt-build D ranks (" << dTol << ")=" << dTT.ranks_string() << " (" << seconds(tb0) << " s)" << std::endl;
+      if (useSCache) { opt.sCache->dTT = std::make_shared<TTVector>(dTT); opt.sCache->dW = wf; }
+    }
     std::array<Core3, 4> Dc;
     for (size_t d = 0; d < 4; ++d)
     {
@@ -1321,10 +1422,10 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
     {
       auto &C = *opt.sCache;
       if (reuseF && fReused > 0) { ++C.fBuild; std::cout << "explicit_S reuse: " << fReused << " f pairs reused (built " << C.fBuild << " solves ago)" << std::endl; }
-      else if (packedMode) { C.fBuild = 0; C.fScaling = pf[fBlock]; C.fDiag = diag[fBlock]; C.fChange = 0; C.fSTolerance = opt.sTolerance; }
+      else if (packedMode) { C.fBuild = 0; C.fScaling = pf[fBlock]; if (diagValid) C.fDiag = diag[fBlock]; C.fChange = 0; C.fSTolerance = opt.sTolerance; }
       else { C.fBuild = -1; C.fPacked.clear(); }   // reuse needs the packed build
     }
-    std::cout << "explicit_S tt-build total " << seconds(tb0) << " s" << (packedMode ? " (packed S: " + std::to_string(packedBytes / 1e9) + " GB)" : std::string()) << std::endl;
+    std::cout << "explicit_S tt-build total " << seconds(tb0) << " s cpu " << ExplicitSchurDetail::cpuSeconds() - cpuB << " s" << (packedMode ? " (packed S: " + std::to_string(packedBytes / 1e9) + " GB)" : std::string()) << std::endl;
     reportMemory("after tt-build");
   }
   const double passBytes = 4.0e9;
@@ -1592,7 +1693,7 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
   const double cNorm = std::sqrt(cNorm2);
   std::cout << "explicit_S rhs to TT " << seconds(tCt) << " s" << std::endl;
   reportMemory("end of setup");
-  std::cout << "explicit_S setup_seconds=" << seconds(t0) << std::endl;
+  std::cout << "explicit_S setup_seconds=" << seconds(t0) << " cpu=" << cpuSeconds() - cpu0 << std::endl;
 
   // --- S~ applied to a block vector
   auto applyS = [&](const std::vector<TTVector> &v, double t) {
@@ -1851,7 +1952,7 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
   if (opt.solver == "amen")
   {
     // block AMEn on S~ y = c~ (SPD, trial blocks only)
-    const auto ta = clock::now();
+    const auto ta = clock::now(); const double cpuA = ExplicitSchurDetail::cpuSeconds();
     System sysS;
     sysS.matrix = BlockMatrix(nt, nt);
     for (size_t a = 0; a < nt; ++a) for (size_t b = 0; b < nt; ++b) sysS.matrix({a, b}) = St[a][b];
@@ -2139,7 +2240,7 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
     }
     std::cout << "explicit_S amen |r~|/|c~|=" << std::sqrt(rn2) / cNorm << " rank(y)=";
     for (size_t a = 0; a < nt; ++a) std::cout << (a ? "," : "") << maxRank4(x[a]);
-    std::cout << " split=" << opt.split[0] << opt.split[1] << opt.split[2] << opt.split[3] << " seconds=" << seconds(ta) << " (solve " << amenSeconds << ", residual " << seconds(tr) << ")" << std::endl;
+    std::cout << " split=" << opt.split[0] << opt.split[1] << opt.split[2] << opt.split[3] << " seconds=" << seconds(ta) << " cpu=" << ExplicitSchurDetail::cpuSeconds() - cpuA << " (solve " << amenSeconds << ", residual " << seconds(tr) << ")" << std::endl;
   }
   else
   {

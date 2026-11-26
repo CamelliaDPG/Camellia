@@ -191,6 +191,8 @@ public:
   void setMaxPasses(int passes) { _maxPasses = passes; }
   /// retry mode for the next solve, after a failed one: GMRES site solves, S tolerance <= 1e-5, no passes, cold start
   void setRetry(bool retry) { _retry = retry; }
+  /// the AMEn and rounding tolerances set for the next solve (0: the problem's)
+  std::pair<double, double> solveTolerances() const { return {_amenTolerance, _roundingTolerance}; }
   /// the last solve used S~ f pairs reused from an earlier substep (CAMELLIA_EXPLICIT_S_REUSE_TOL / _FIELD_TOL)
   bool lastSolveReusedS() const { return _reusedS; }
   /// the next solve rebuilds S~'s f pairs (no reuse), with otherwise normal settings
