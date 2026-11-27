@@ -40,7 +40,13 @@ endif()
 
 # Opt-in: BoBa's GEMM hook (BOBA_EXTERNAL_GEMM) backed by CBLAS (Accelerate on macOS), for bfun3_sparse's GEMM stages
 # in the AMEn site applies.  BobaExternalGemm.cpp is the only translation unit that includes a BLAS header.
-option(PLANAR_MITL_TT_CBLAS "TT drivers: BoBa GEMMs through CBLAS (Accelerate on macOS)" OFF)
+# default ON on macOS: replay set 11-27, M3 Ultra 16 threads: AMEn 854 -> 431 s (1.98x), identical results
+if(APPLE)
+  set(PLANAR_MITL_TT_CBLAS_DEFAULT ON)
+else()
+  set(PLANAR_MITL_TT_CBLAS_DEFAULT OFF)
+endif()
+option(PLANAR_MITL_TT_CBLAS "TT drivers: BoBa GEMMs through CBLAS (Accelerate on macOS)" ${PLANAR_MITL_TT_CBLAS_DEFAULT})
 if(PLANAR_MITL_TT_CBLAS)
   foreach(target PlanarMITLRelativisticSpaceTimeTT PlanarMITLBobaDriver)
     target_sources(${target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/BobaExternalGemm.cpp)
