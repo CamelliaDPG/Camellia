@@ -9,6 +9,8 @@
 #include "Camellia_HDF5.hpp"
 #include "MPIWrapper.h"
 
+#include <vector>
+
 #include <Tpetra_MultiVector.hpp>
 
 #include "mpi.h"
@@ -232,12 +234,15 @@ void HDF5::Read(const std::string &GroupName, const std::string &DataSetName, st
 
   CHECK_ERROR(typeclass_id != H5T_STRING, "requested group is not a std::string");
 
-  char data2[160];
-  herr_t status = H5Dread(dataset_id, datatype_id, H5S_ALL, H5S_ALL, H5P_DEFAULT, data2);
+  // the stored type's size includes the terminating null written by Write()
+  const size_t typeSize = H5Tget_size(datatype_id);
+  std::vector<char> data2(typeSize + 1, '\0');
+  herr_t status = H5Dread(dataset_id, datatype_id, H5S_ALL, H5S_ALL, H5P_DEFAULT, data2.data());
   CHECK_ERROR((status < 0), "function H5Dread returned a negative value");
 
-  data = data2;
+  data = std::string(data2.data());
 
+  H5Tclose(datatype_id);
   H5Dclose(dataset_id);
   H5Gclose(group_id);
 }
