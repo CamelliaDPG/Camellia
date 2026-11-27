@@ -41,7 +41,7 @@ void SideParityFunction::values(Intrepid2::Data<double, DeviceType> &values, Bas
     const auto & cellSideParities = sideBasisCache->getCellSideParities();
     for (int cellIndex=0; cellIndex<numCells; cellIndex++)
     {
-      const double parity = cellSideParities(0,sideOrdinal);
+      const double parity = cellSideParities(cellIndex,sideOrdinal);
       underlyingViewHost(cellIndex) = parity;
     }
   }
@@ -79,7 +79,7 @@ void SideParityFunction::values(typename FieldContainer<double>::DeviceView &val
     const auto & cellSideParities = sideBasisCache->getCellSideParities();
     for (int cellIndex=0; cellIndex<numCells; cellIndex++)
     {
-      const double parity = cellSideParities(0,sideIndex);
+      const double parity = cellSideParities(cellIndex,sideIndex);
       fc_parities(cellIndex) = parity;
     }
   }

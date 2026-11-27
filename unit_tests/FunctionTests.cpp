@@ -1433,4 +1433,46 @@ TEUCHOS_UNIT_TEST( Function, OpDI_MatchesDx )
   }
 }
 
+TEUCHOS_UNIT_TEST( Function, SideParity_MultiCellCaches )
+{
+  // a side cache holding several cells, with explicit cell side parities: each cell must get its own parity
+  // (both the FieldContainer path, values(), and the Intrepid2::Data path, integrate(), used cell 0's parity for all)
+  PoissonFormulation form(2, true);
+  MeshPtr mesh = MeshFactory::quadMesh(form.bf(), 2, 1, 1.0, 1.0, 3, 3);
+  ElementTypePtr elemType = mesh->getElementType(*mesh->cellIDsInPartition().begin());
+  BasisCachePtr volumeCache = BasisCache::basisCacheForCellType(mesh, elemType);
+  const std::vector<GlobalIndexType> cellIDs = volumeCache->cellIDs();
+  const int numCells = (int)cellIDs.size();
+  const int numSides = elemType->cellTopoPtr->getSideCount();
+  FieldContainer<double> parities(numCells, numSides);
+  for (int c = 0; c < numCells; c++)
+    for (int s = 0; s < numSides; s++)
+      parities(c, s) = mesh->sideParity(cellIDs[c], s);
+  bool someSideDiffers = false;
+  FunctionPtr parity = Function::sideParity();
+  for (int s = 0; s < numSides; s++)
+  {
+    BasisCachePtr sideCache = volumeCache->getSideBasisCache(s);
+    sideCache->setCellSideParities(parities);
+    const int numPoints = sideCache->getPhysicalCubaturePointsFC().dimension(1);
+    FieldContainer<double> values(numCells, numPoints);
+    parity->values(values, sideCache);
+    FieldContainer<double> cellIntegrals(numCells);
+    parity->integrate(cellIntegrals, sideCache);
+    const auto &measures = sideCache->getWeightedMeasures();
+    for (int c = 0; c < numCells; c++)
+    {
+      someSideDiffers |= (parities(c, s) != parities(0, s));
+      double measure = 0.0;
+      for (int p = 0; p < numPoints; p++)
+      {
+        TEST_EQUALITY(values(c, p), parities(c, s));
+        measure += measures(c, p);
+      }
+      TEST_FLOATING_EQUALITY(cellIntegrals(c), parities(c, s) * measure, 1e-14);
+    }
+  }
+  TEST_ASSERT(someSideDiffers);   // otherwise the test would not distinguish the cells
+}
+
 } // namespace
