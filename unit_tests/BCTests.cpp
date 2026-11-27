@@ -15,6 +15,7 @@
 #include "Function.h"
 #include "HDF5Exporter.h"
 #include "MeshFactory.h"
+#include "MPIWrapper.h"
 #include "PoissonFormulation.h"
 #include "Projector.h"
 #include "RHS.h"
@@ -129,6 +130,14 @@ void testSpaceTimeTraceBCFunction(int spaceDim, Teuchos::FancyOStream &out, bool
     return diff;
   }
   
+  // the single-cell tests below compute rank-local quantities (bcsToImpose returns the calling rank's dofs; cell 0 lives
+  // on one rank); every rank must compare the same global values, or ranks disagree on the test outcome and the
+  // harness's reductions no longer line up
+  double globalMax(MeshPtr mesh, double localValue)
+  {
+    return MPIWrapper::max(mesh->Comm(), localValue);
+  }
+
   // A one-cell ultraweak Poisson mesh on [0,1]^2 with low order (default cubature degree low), and BCs on u_hat over
   // the whole boundary given by SpatialFilter (legacy) or by tag.
   struct CubatureEnrichmentSetup
@@ -180,15 +189,17 @@ void testSpaceTimeTraceBCFunction(int spaceDim, Teuchos::FancyOStream &out, bool
     auto sharp0  = bcValueMap(setup.mesh, sharp, dofInterpreter, 0);
     auto sharp30 = bcValueMap(setup.mesh, sharp, dofInterpreter, 30);
     auto sharp40 = bcValueMap(setup.mesh, sharp, dofInterpreter, 40);
-    const double underResolved = maxDifference(sharp0, sharp40, out, success);
-    const double resolved      = maxDifference(sharp30, sharp40, out, success);
+    const int numBCDofs = MPIWrapper::sum(setup.mesh->Comm(), (int)sharp0.size());
+    TEST_COMPARE(numBCDofs, >, 0);
+    const double underResolved = globalMax(setup.mesh, maxDifference(sharp0, sharp40, out, success));
+    const double resolved      = globalMax(setup.mesh, maxDifference(sharp30, sharp40, out, success));
     out << "sharp data: |default - enriched 40| = " << underResolved << ", |enriched 30 - enriched 40| = " << resolved << endl;
     TEST_COMPARE(underResolved, >, 1e-2); // the default rule misses the ridges: the enrichment matters here (0.108)
     TEST_COMPARE(resolved, <, 1e-8);      // enriched projections converge (exponentially: 2.7e-10 here)
     
     BCPtr quadratic = boundaryDataBC(setup, quadraticBoundaryData(), useTags);
-    const double exact = maxDifference(bcValueMap(setup.mesh, quadratic, dofInterpreter, 0),
-                                       bcValueMap(setup.mesh, quadratic, dofInterpreter, 20), out, success);
+    const double exact = globalMax(setup.mesh, maxDifference(bcValueMap(setup.mesh, quadratic, dofInterpreter, 0),
+                                                             bcValueMap(setup.mesh, quadratic, dofInterpreter, 20), out, success));
     out << "quadratic data: |default - enriched 20| = " << exact << endl;
     TEST_COMPARE(exact, <, 1e-12);
   }
@@ -241,9 +252,18 @@ void testSpaceTimeTraceBCFunction(int spaceDim, Teuchos::FancyOStream &out, bool
     auto setup = cubatureEnrichmentSetup();
     FunctionPtr data = sharpBoundaryData();
     const double tol = 1e-10;
-    auto projected0  = projectedTraceCoefficients(setup, data, 0);
-    auto projected20 = projectedTraceCoefficients(setup, data, 20);
-    TEST_COMPARE(maxDifference(projected0, projected20), >, 1e-3); // the cases below are distinguishable
+    // cell 0's coefficients are read on the rank that owns it; the solves are collective
+    const bool ownsCell = setup.mesh->cellIDsInPartition().count(0) > 0;
+    map<int,Camellia::FieldContainer<double>> projected0, projected20;
+    if (ownsCell)
+    {
+      projected0  = projectedTraceCoefficients(setup, data, 0);
+      projected20 = projectedTraceCoefficients(setup, data, 20);
+    }
+    auto difference = [&](const map<int,Camellia::FieldContainer<double>> &a, const map<int,Camellia::FieldContainer<double>> &b) {
+      return globalMax(setup.mesh, ownsCell ? maxDifference(a, b) : 0.0);
+    };
+    TEST_COMPARE(difference(projected0, projected20), >, 1e-3); // the cases below are distinguishable
     
     auto solveWith = [&](int solutionEnrichment, int bcEnrichment) {
       BCPtr bc = boundaryDataBC(setup, data, false);
@@ -253,15 +273,17 @@ void testSpaceTimeTraceBCFunction(int spaceDim, Teuchos::FancyOStream &out, bool
       soln->setIP(setup.form->bf()->graphNorm());
       soln->setCubatureEnrichmentDegree(solutionEnrichment);
       soln->solve();
-      return solvedTraceCoefficients(setup, soln);
+      map<int,Camellia::FieldContainer<double>> coefficients;
+      if (ownsCell) coefficients = solvedTraceCoefficients(setup, soln);
+      return coefficients;
     };
     // no enrichment anywhere: the default rule (the behavior before BC enrichment existed)
-    TEST_COMPARE(maxDifference(solveWith(0, -1), projected0), <, tol);
+    TEST_COMPARE(difference(solveWith(0, -1), projected0), <, tol);
     // the Solution's enrichment reaches the BC data
-    TEST_COMPARE(maxDifference(solveWith(20, -1), projected20), <, tol);
+    TEST_COMPARE(difference(solveWith(20, -1), projected20), <, tol);
     // the BC's enrichment overrides the Solution's, either way
-    TEST_COMPARE(maxDifference(solveWith(0, 20), projected20), <, tol);
-    TEST_COMPARE(maxDifference(solveWith(20, 0), projected0), <, tol);
+    TEST_COMPARE(difference(solveWith(0, 20), projected20), <, tol);
+    TEST_COMPARE(difference(solveWith(20, 0), projected0), <, tol);
   }
 
   void testTagCoefficientsMatchLegacy(int spaceDim, bool useFieldBCs, Teuchos::FancyOStream &out, bool &success)
