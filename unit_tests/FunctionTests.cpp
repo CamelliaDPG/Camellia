@@ -1416,4 +1416,21 @@ TEUCHOS_UNIT_TEST( Function, MeshBoundaryCharacteristic )
   }
 }
 
+
+TEUCHOS_UNIT_TEST( Function, OpDI_MatchesDx )
+{
+  // Function::op(f, OP_DIi) must be the i-th partial derivative (it used to compute i from OP_D1 and return zero)
+  PoissonFormulation form(3, true);
+  MeshPtr mesh = MeshFactory::rectilinearMesh(form.bf(), {1.0, 1.0, 1.0}, {1, 1, 1}, 2, 1);
+  FunctionPtr f = 1.0 + Function::xn(2) * Function::yn(1) + Function::zn(3);
+  FunctionPtr d[3] = {f->dx(), f->dy(), f->dz()};
+  for (int i = 0; i < 3; i++)
+  {
+    FunctionPtr di = Function::op(f, (Camellia::EOperator)(Camellia::OP_DI1 + i));
+    FunctionPtr diff = di - d[i];
+    TEST_COMPARE((diff * diff)->integrate(mesh, 4), <, 1e-28);
+    TEST_COMPARE((d[i] * d[i])->integrate(mesh, 4), >, 0.1);
+  }
+}
+
 } // namespace

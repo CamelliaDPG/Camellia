@@ -667,7 +667,7 @@ TFunctionPtr<Scalar> TFunction<Scalar>::op(TFunctionPtr<Scalar> f, Camellia::EOp
     case Camellia::OP_DI6:
     case Camellia::OP_DI7:
     {
-      const int i = (op - OP_D1 + 1); // 1-based
+      const int i = (op - OP_DI1 + 1); // 1-based
       return f->di(i);
     }
     default:
