@@ -14,6 +14,8 @@
 // Everything is in the four-mode layout of System (trial blocks: field cell*nbF; flux normal: interior faces; flux
 // other directions: cell*nbJ), so the result plugs into the existing residual check and output.
 #include <ctime>
+#include <chrono>
+#include <cstdlib>
 #include "SchurChebyshev.hpp"
 #include <fstream>
 #include <iomanip>
@@ -355,6 +357,44 @@ inline std::array<Core4, 4> zipUpTripleProduct(const std::array<Core4, 4> &A, co
 /// right sketches Phi_d (cut after core d); the left-to-right pass forms M_d = carry x core_d (as the zip-up), takes the
 /// range of Y_d = M_d Phi_d (orthonormal U, rank by tol on Y's singular values), stores U as the core and carries the
 /// exact projection U^T M_d.  Unlike the plain zip-up, the truncation sees the right part of the product.
+#ifdef BOBA_EXTERNAL_GEMM
+} // namespace ExplicitSchurDetail
+} // namespace PlanarMITLBoba
+namespace boba
+{
+void external_gemm(bool transA, bool transB, long m, long n, long k, double alpha, const double *A, long lda,
+                   const double *B, long ldb, double beta, double *C, long ldc);
+}
+namespace PlanarMITLBoba
+{
+namespace ExplicitSchurDetail
+{
+#endif
+/// column-major C(m x n) = alpha op(A) op(B) + beta C on raw buffers: the CBLAS hook (Accelerate on macOS) with
+/// BOBA_EXTERNAL_GEMM, Eigen's kernel otherwise
+inline void gemmCM(bool tA, bool tB, Eigen::Index m, Eigen::Index n, Eigen::Index k, double alpha, const double *A, Eigen::Index lda,
+                   const double *B, Eigen::Index ldb, double beta, double *C, Eigen::Index ldc)
+{
+  if (m == 0 || n == 0) return;
+#ifdef BOBA_EXTERNAL_GEMM
+  boba::external_gemm(tA, tB, long(m), long(n), long(k), alpha, A, long(lda), B, long(ldb), beta, C, long(ldc));
+#else
+  using St = Eigen::OuterStride<>;
+  const Eigen::Map<const Mat, 0, St> Am(A, tA ? k : m, tA ? m : k, St(lda)), Bm(B, tB ? n : k, tB ? k : n, St(ldb));
+  Eigen::Map<Mat, 0, St> Cm(C, m, n, St(ldc));
+  if (beta == 0) Cm.setZero(); else if (beta != 1) Cm *= beta;
+  if (k == 0) return;
+  if (!tA && !tB) Cm.noalias() += alpha * Am * Bm;
+  else if (tA && !tB) Cm.noalias() += alpha * Am.transpose() * Bm;
+  else if (!tA && tB) Cm.noalias() += alpha * Am * Bm.transpose();
+  else Cm.noalias() += alpha * Am.transpose() * Bm.transpose();
+#endif
+}
+inline void gemmCM(bool tA, bool tB, const Mat &A, const Mat &B, double beta, Mat &C)
+{
+  gemmCM(tA, tB, C.rows(), C.cols(), tA ? A.rows() : A.cols(), 1.0, A.data(), A.rows(), B.data(), B.rows(), beta, C.data(), C.rows());
+}
+
 inline std::array<Core4, 4> randomizedTripleProduct(const std::array<Core4, 4> &A, const std::array<Core3, 4> &D,
                                                     const std::array<Core4, 4> &B, const std::array<size_t, 4> &cells,
                                                     const std::array<size_t, 4> &nbT, const TrialBlock &ta, const TrialBlock &tb,
@@ -362,6 +402,20 @@ inline std::array<Core4, 4> randomizedTripleProduct(const std::array<Core4, 4> &
                                                     std::array<size_t, 4> *ranksOut = nullptr,
                                                     std::array<boba::CoreSliceSparsity<double>, 4> *packedOut = nullptr)
 {
+  // CAMELLIA_EXPLICIT_S_TP_TIMING=1: thread-seconds per phase (diagnostic, 11-27)
+  static const bool tpTiming = [] { const char *v = std::getenv("CAMELLIA_EXPLICIT_S_TP_TIMING"); return v && std::atoi(v) != 0; }();
+  enum TpPhase { rlT, rlT1, rlT2, rlLocal, lrT1, lrT2, lrP, lrConsume, lrYWall, lrRangeWall, lrCarryWall, rlWall, nTp };
+  static const char *tpName[nTp] = {"rl:T=Phi*Om^T", "rl:T1(B)", "rl:T2(D)", "rl:local(A)", "lr:T1=Rm*As", "lr:T2(D)", "lr:P(B)+Mc",
+                                    "lr:consume", "lr:Y wall", "lr:range wall", "lr:carry wall", "rl wall"};
+  std::array<std::atomic<long long>, nTp> tpNs{};
+  using tpClock = std::chrono::steady_clock;
+  auto tpAdd = [&](int ph, tpClock::time_point t0) { if (tpTiming) tpNs[size_t(ph)] += std::chrono::duration_cast<std::chrono::nanoseconds>(tpClock::now() - t0).count(); };
+  auto tpNow = [&] { return tpTiming ? tpClock::now() : tpClock::time_point(); };
+  struct TpReport { std::function<void()> f; ~TpReport() { f(); } } tpReport{[&] {
+    if (!tpTiming) return;
+    std::cout << "explicit_S tripleProduct timing (thread-s; walls in s):";
+    for (int q = 0; q < nTp; ++q) std::cout << " " << tpName[q] << " " << 1e-9 * double(tpNs[size_t(q)]);
+    std::cout << std::endl; }};
   // packedOut: write each core as its nonzero (row, column) slices, column-major (column outer, row inner), each
   // rs x r block contiguous -- the layout BoBa's packed operator kernels read sequentially; the dense cores in the
   // return value are then left empty.
@@ -402,43 +456,138 @@ inline std::array<Core4, 4> randomizedTripleProduct(const std::array<Core4, 4> &
   std::array<std::vector<Mat>, 4> Omega;                     // Omega[e][slot]: lr[e-1] x lr[e]
   for (size_t e = 1; e < 4; ++e)
   { Omega[e].resize(slotKey[e].size()); for (auto &O : Omega[e]) { O.resize(Eigen::Index(lr[e - 1]), Eigen::Index(lr[e])); for (Eigen::Index q = 0; q < O.size(); ++q) O.data()[q] = nd(gen); } }
-  // right sketches Phi[d] (Rc_d x lr[d]), rows beta_a + ra1 (delta' + rd1 beta_b) with the ranks of the cut after core d
+  // right sketches Phi[d] (Rc_d x lr[d]), rows beta_a + ra1 (delta' + rd1 beta_b) with the ranks of the cut after core d.
+  // Per core e (11-27 rewrite): contract B, D, A against Phi[e] with the sketch index m of the cut after e still open,
+  // sharing the B and D stages across the a-functions of a cell, and apply the slot's Omega once per slot after the sum
+  // over quadrature points:
+  //   U(delta', beta_a, m; alpha_b)    = sum_beta_b Phi(beta_a, delta', beta_b; m) B_i(alpha_b, gb, beta_b)   (per jb, k)
+  //   V(beta_a, m, alpha_b; delta)     = sum_delta' U(delta'; beta_a, m, alpha_b) D_i(delta, delta')           (per jb, k)
+  //   Q_ja(alpha_a; m, alpha_b, delta) += sum_beta_a A_i(alpha_a, ga, beta_a) V(beta_a; m, alpha_b, delta)    (per ja, jb, k)
+  //   Pd(alpha_a, delta, alpha_b; l)   += sum_m Q_ja(alpha_a, delta, alpha_b; m) Omega_s(l, m)                 (per slot)
+  // all as GEMMs on per-thread buffers.  CAMELLIA_EXPLICIT_S_TP_REFERENCE=1: the previous loop (per slot and quadrature
+  // point, scalar-weighted block updates).
+  static const bool tpReference = [] { const char *v = std::getenv("CAMELLIA_EXPLICIT_S_TP_REFERENCE"); return v && std::atoi(v) != 0; }();
+  // CAMELLIA_EXPLICIT_S_TP_CHECK=1: run both, report the relative difference of each right sketch, continue with the new one
+  static const bool tpCheck = [] { const char *v = std::getenv("CAMELLIA_EXPLICIT_S_TP_CHECK"); return v && std::atoi(v) != 0; }();
   std::array<Mat, 4> Phi; Phi[3] = Mat::Ones(1, 1);
+  const auto rlStart = tpNow();
   for (size_t e = 3; e >= 1; --e)
   {
     const Core4 &Ae = A[e], &Be = B[e]; const Core3 &De = D[e]; const size_t nb = nbT[e];
     const size_t ra0 = Ae.r0, rd0 = De.r0, rb0 = Be.r0, ra1 = Ae.r1, rd1 = De.r1, rb1 = Be.r1, L = lr[e - 1];
     Mat Pd = Mat::Zero(Eigen::Index(ra0 * rd0 * rb0), Eigen::Index(L)); std::mutex lock;
+    Mat PdNew;
+    if (!tpReference)
+    {
+      const size_t Mk = lr[e], NU = ra1 * Mk * rb0;
+      // Phi'(delta' + rd1 (beta_a + ra1 m), beta_b)
+      Mat Phip(Eigen::Index(rd1 * ra1 * Mk), Eigen::Index(rb1));
+      for (size_t bb = 0; bb < rb1; ++bb) for (size_t m = 0; m < Mk; ++m) for (size_t ba = 0; ba < ra1; ++ba) for (size_t e1 = 0; e1 < rd1; ++e1)
+        Phip(Eigen::Index(e1 + rd1 * (ba + ra1 * m)), Eigen::Index(bb)) = Phi[e](Eigen::Index(ba + ra1 * (e1 + rd1 * bb)), Eigen::Index(m));
+      // work items (cell, b-function): direction 1 (t) has 2 cells, too few to keep the threads busy
+      const size_t nItems = cells[e] * tb.nLocal[e];
+      const int nth = std::max(1, std::min<int>(threads, int(nItems)));
+      std::vector<Mat> localT(static_cast<size_t>(nth));
+      std::atomic<size_t> nextItem{0}; std::vector<std::exception_ptr> err(static_cast<size_t>(nth));
+      auto itemWork = [&](int th) { try { for (size_t it; (it = nextItem.fetch_add(1)) < nItems;) {
+        const size_t c = it / tb.nLocal[e], jb = it % tb.nLocal[e];
+        Mat &local = localT[size_t(th)];
+        if (local.size() == 0) local = Mat::Zero(Pd.rows(), Pd.cols());
+        thread_local Mat U, Vt, Qp, Bt, Di, Ai; thread_local std::vector<Mat> Q;
+        U.resize(Eigen::Index(rd1 * ra1 * Mk), Eigen::Index(rb0)); Vt.resize(Eigen::Index(NU), Eigen::Index(rd0));
+        Qp.resize(Eigen::Index(ra0 * rd0 * rb0), Eigen::Index(Mk));
+        Bt.resize(Eigen::Index(rb1), Eigen::Index(rb0)); Di.resize(Eigen::Index(rd0), Eigen::Index(rd1)); Ai.resize(Eigen::Index(ra0), Eigen::Index(ra1));
+        if (Q.size() < ta.nLocal[e]) Q.resize(ta.nLocal[e]);
+        {
+          const long gb = tb.index(e, c, jb, cells[e]); if (gb < 0) continue;
+          for (size_t ja = 0; ja < ta.nLocal[e]; ++ja)
+            if (ta.index(e, c, ja, cells[e]) >= 0) Q[ja].setZero(Eigen::Index(ra0), Eigen::Index(Mk * rb0 * rd0));
+          for (size_t k = 0; k < nb; ++k)
+          {
+            const size_t i = c * nb + k;
+            auto t0 = tpNow();
+            bool any = false;
+            for (size_t ab = 0; ab < rb0; ++ab) for (size_t bb = 0; bb < rb1; ++bb)
+            { const double w = Be(ab, i, size_t(gb), bb); Bt(Eigen::Index(bb), Eigen::Index(ab)) = w; any = any || w != 0; }
+            if (!any) continue;
+            gemmCM(false, false, Phip, Bt, 0.0, U);                    // (delta', beta_a, m) x alpha_b
+            tpAdd(rlT1, t0); t0 = tpNow();
+            for (size_t e1 = 0; e1 < rd1; ++e1) for (size_t e0 = 0; e0 < rd0; ++e0) Di(Eigen::Index(e0), Eigen::Index(e1)) = De(e0, i, e1);
+            gemmCM(true, true, Eigen::Index(NU), Eigen::Index(rd0), Eigen::Index(rd1), 1.0, U.data(), Eigen::Index(rd1),
+                   Di.data(), Eigen::Index(rd0), 0.0, Vt.data(), Eigen::Index(NU)); // (beta_a, m, alpha_b) x delta
+            tpAdd(rlT2, t0); t0 = tpNow();
+            for (size_t ja = 0; ja < ta.nLocal[e]; ++ja)
+            {
+              const long ga = ta.index(e, c, ja, cells[e]); if (ga < 0) continue;
+              for (size_t be = 0; be < ra1; ++be) for (size_t aa = 0; aa < ra0; ++aa) Ai(Eigen::Index(aa), Eigen::Index(be)) = Ae(aa, i, size_t(ga), be);
+              gemmCM(false, false, Eigen::Index(ra0), Eigen::Index(Mk * rb0 * rd0), Eigen::Index(ra1), 1.0, Ai.data(), Eigen::Index(ra0),
+                     Vt.data(), Eigen::Index(ra1), 1.0, Q[ja].data(), Eigen::Index(ra0)); // alpha_a x (m, alpha_b, delta)
+            }
+            tpAdd(rlLocal, t0);
+          }
+          auto t0 = tpNow();
+          for (size_t ja = 0; ja < ta.nLocal[e]; ++ja)
+          {
+            const long ga = ta.index(e, c, ja, cells[e]); if (ga < 0) continue;
+            const size_t s = slotOf[e].at({ga, gb});
+            const double *q = Q[ja].data();
+            for (size_t de = 0; de < rd0; ++de) for (size_t ab = 0; ab < rb0; ++ab) for (size_t m = 0; m < Mk; ++m) for (size_t aa = 0; aa < ra0; ++aa)
+              Qp(Eigen::Index(aa + ra0 * (de + rd0 * ab)), Eigen::Index(m)) = q[aa + ra0 * (m + Mk * (ab + rb0 * de))];
+            gemmCM(false, true, Qp, Omega[e][s], 1.0, local);
+          }
+          tpAdd(rlT, t0);
+        }
+      } } catch (...) { err[size_t(th)] = std::current_exception(); nextItem = nItems; } };
+      { std::vector<std::thread> pool; for (int t = 1; t < nth; ++t) pool.emplace_back(itemWork, t);
+        itemWork(0); for (auto &t : pool) t.join(); }
+      for (auto &x : err) if (x) std::rethrow_exception(x);
+      for (auto &l : localT) if (l.size()) Pd += l;
+      if (!tpCheck) { Phi[e - 1] = Pd; continue; }
+      PdNew = Pd; Pd.setZero();
+    }
     forCells(e, [&](size_t c) {
       Mat local = Mat::Zero(Pd.rows(), Pd.cols());
       for (size_t ja = 0; ja < ta.nLocal[e]; ++ja) { const long ga = ta.index(e, c, ja, cells[e]); if (ga < 0) continue;
         for (size_t jb = 0; jb < tb.nLocal[e]; ++jb) { const long gb = tb.index(e, c, jb, cells[e]); if (gb < 0) continue;
           const size_t s = slotOf[e].at({ga, gb});
+          auto t0 = tpNow();
           const Mat T = Phi[e] * Omega[e][s].transpose();  // (ra1 rd1 rb1) x L, rows beta_a + ra1 (delta' + rd1 beta_b)
+          tpAdd(rlT, t0);
           for (size_t k = 0; k < nb; ++k)
           {
             const size_t i = c * nb + k;
+            t0 = tpNow();
             // T1(beta_a, delta', alpha_b; l) = sum_beta_b B(alpha_b, i, gb, beta_b) T(beta_a, delta', beta_b; l)
             Mat T1 = Mat::Zero(Eigen::Index(ra1 * rd1 * rb0), Eigen::Index(L));
             for (size_t bb = 0; bb < rb1; ++bb) for (size_t ab = 0; ab < rb0; ++ab)
             { const double w = Be(ab, i, size_t(gb), bb); if (w == 0) continue;
               T1.middleRows(Eigen::Index(ra1 * rd1 * ab), Eigen::Index(ra1 * rd1)) += w * T.middleRows(Eigen::Index(ra1 * rd1 * bb), Eigen::Index(ra1 * rd1)); }
+            tpAdd(rlT1, t0); t0 = tpNow();
             // T2(beta_a, delta, alpha_b; l) = sum_delta' D(delta, i, delta') T1(beta_a, delta', alpha_b; l)
             Mat T2 = Mat::Zero(Eigen::Index(ra1 * rd0 * rb0), Eigen::Index(L));
             for (size_t ab = 0; ab < rb0; ++ab) for (size_t e1 = 0; e1 < rd1; ++e1) for (size_t e0 = 0; e0 < rd0; ++e0)
             { const double w = De(e0, i, e1); if (w == 0) continue;
               T2.middleRows(Eigen::Index(ra1 * (e0 + rd0 * ab)), Eigen::Index(ra1)) += w * T1.middleRows(Eigen::Index(ra1 * (e1 + rd1 * ab)), Eigen::Index(ra1)); }
+            tpAdd(rlT2, t0); t0 = tpNow();
             // local(alpha_a + ra0 (delta + rd0 alpha_b); l) += sum_beta_a A(alpha_a, i, ga, beta_a) T2(beta_a, delta, alpha_b; l)
             Mat Ai = Mat(Eigen::Index(ra0), Eigen::Index(ra1));
             for (size_t be = 0; be < ra1; ++be) for (size_t aa = 0; aa < ra0; ++aa) Ai(Eigen::Index(aa), Eigen::Index(be)) = Ae(aa, i, size_t(ga), be);
             for (size_t ab = 0; ab < rb0; ++ab) for (size_t e0 = 0; e0 < rd0; ++e0)
               local.middleRows(Eigen::Index(ra0 * (e0 + rd0 * ab)), Eigen::Index(ra0)).noalias() += Ai * T2.middleRows(Eigen::Index(ra1 * (e0 + rd0 * ab)), Eigen::Index(ra1));
+            tpAdd(rlLocal, t0);
           }
         } }
       std::lock_guard<std::mutex> g(lock); Pd += local;
     });
+    if (PdNew.size())
+    {
+      std::cout << "explicit_S tripleProduct check: core " << e << " |Phi_new - Phi_ref| / |Phi_ref| = "
+                << (PdNew - Pd).norm() / std::max(Pd.norm(), 1e-300) << std::endl;
+      Pd = PdNew;
+    }
     Phi[e - 1] = Pd;
   }
+  tpAdd(rlWall, rlStart);
   // left to right
   std::array<Core4, 4> S;
   size_t rs = 1, ra = 1, rd = 1, rb = 1;
@@ -453,7 +602,13 @@ inline std::array<Core4, 4> randomizedTripleProduct(const std::array<Core4, 4> &
     const size_t ns = slotKey[d].size();
     // per-cell contributions to M_s (rs x Rc, columns beta_a + ra1 (delta' + rd1 beta_b)), handed to consume(s, Mc, thread);
     // M itself is never stored (it is rs x Rc per slot: ~5 GB at p = 4, level 1)
-    auto contributions = [&](const std::function<void(size_t, const Mat &, int)> &consume) {
+    // per-(cell, a-function) contributions to M_s (rs x Rc, columns beta_a + ra1 (delta' + rd1 beta_b)), handed to
+    // consume(s, Mc, thread) as a pointer to rs x Rc column-major data; M itself is never stored (it is rs x Rc per slot:
+    // ~5 GB at p = 4, level 1).  Work items are (cell, a-function) pairs: direction 1 (t) has only 2 cells.
+    const size_t nItemsLR = cells[d] * ta.nLocal[d];
+    const int nthLR = std::max(1, std::min<int>(threads, int(nItemsLR)));
+    // the previous version (per cell, allocating; CAMELLIA_EXPLICIT_S_TP_REFERENCE=1)
+    auto contributionsRef = [&](const std::function<void(size_t, const double *, int)> &consume) {
       forCellsT(d, [&](size_t c, int th) {
         for (size_t ja = 0; ja < ta.nLocal[d]; ++ja)
         {
@@ -483,10 +638,55 @@ inline std::array<Core4, 4> randomizedTripleProduct(const std::array<Core4, 4> &
             Mat Mc = Mat(Eigen::Index(rs), Eigen::Index(Rc));
             for (size_t bb = 0; bb < rb1; ++bb) for (size_t e1 = 0; e1 < rd1; ++e1) for (size_t be = 0; be < ra1; ++be)
               Mc.col(Eigen::Index(be + ra1 * (e1 + rd1 * bb))) = P.block(Eigen::Index(rs * (be + ra1 * e1)), Eigen::Index(bb), Eigen::Index(rs), 1);
-            consume(slotOf[d].at({ga, gb}), Mc, th);
+            consume(slotOf[d].at({ga, gb}), Mc.data(), th);
           }
         }
       });
+    };
+    auto contributions = [&](const std::function<void(size_t, const double *, int)> &consume) {
+      if (tpReference) { contributionsRef(consume); return; }
+      std::atomic<size_t> nextItem{0}; std::vector<std::exception_ptr> err(static_cast<size_t>(nthLR));
+      auto work = [&](int th) { try { for (size_t it; (it = nextItem.fetch_add(1)) < nItemsLR;) {
+        const size_t c = it / ta.nLocal[d], ja = it % ta.nLocal[d];
+        const long ga = ta.index(d, c, ja, cells[d]); if (ga < 0) continue;
+        thread_local Mat As, T1, T2, Dk, XD, Bs, P;
+        auto t0 = tpNow();
+        As.resize(Eigen::Index(ra), Eigen::Index(nb * ra1));
+        for (size_t be = 0; be < ra1; ++be) for (size_t k = 0; k < nb; ++k) for (size_t aa = 0; aa < ra; ++aa)
+          As(Eigen::Index(aa), Eigen::Index(k + nb * be)) = Ad(aa, c * nb + k, size_t(ga), be);
+        T1.resize(Rm.rows(), As.cols()); gemmCM(false, false, Rm, As, 0.0, T1);
+        tpAdd(lrT1, t0); t0 = tpNow();
+        T2.resize(Eigen::Index(rs * ra1 * rd1), Eigen::Index(rb * nb));
+        Dk.resize(Eigen::Index(rd), Eigen::Index(rd1)); XD.resize(Eigen::Index(rs), Eigen::Index(rd1));
+        for (size_t k = 0; k < nb; ++k)
+        {
+          for (size_t e1 = 0; e1 < rd1; ++e1) for (size_t e0 = 0; e0 < rd; ++e0) Dk(Eigen::Index(e0), Eigen::Index(e1)) = Dd(e0, c * nb + k, e1);
+          for (size_t be = 0; be < ra1; ++be) for (size_t ab = 0; ab < rb; ++ab)
+          {
+            gemmCM(false, false, Eigen::Index(rs), Eigen::Index(rd1), Eigen::Index(rd), 1.0,
+                   T1.data() + T1.rows() * Eigen::Index(k + nb * be) + Eigen::Index(rs * rd * ab), Eigen::Index(rs), Dk.data(), Eigen::Index(rd),
+                   0.0, XD.data(), Eigen::Index(rs));
+            for (size_t e1 = 0; e1 < rd1; ++e1) T2.block(Eigen::Index(rs * (be + ra1 * e1)), Eigen::Index(ab + rb * k), Eigen::Index(rs), 1) = XD.col(Eigen::Index(e1));
+          }
+        }
+        tpAdd(lrT2, t0);
+        for (size_t jb = 0; jb < tb.nLocal[d]; ++jb)
+        {
+          const long gb = tb.index(d, c, jb, cells[d]); if (gb < 0) continue;
+          t0 = tpNow();
+          Bs.resize(Eigen::Index(rb * nb), Eigen::Index(rb1));
+          for (size_t bb = 0; bb < rb1; ++bb) for (size_t k = 0; k < nb; ++k) for (size_t ab = 0; ab < rb; ++ab)
+            Bs(Eigen::Index(ab + rb * k), Eigen::Index(bb)) = Bd(ab, c * nb + k, size_t(gb), bb);
+          // P(rho + rs (beta_a + ra1 delta'), beta_b) is M_s's contribution in M_s's own column-major layout
+          P.resize(T2.rows(), Bs.cols()); gemmCM(false, false, T2, Bs, 0.0, P);
+          tpAdd(lrP, t0); t0 = tpNow();
+          consume(slotOf[d].at({ga, gb}), P.data(), th);
+          tpAdd(lrConsume, t0);
+        }
+      } } catch (...) { err[size_t(th)] = std::current_exception(); nextItem = nItemsLR; } };
+      { std::vector<std::thread> pool; for (int t = 1; t < nthLR; ++t) pool.emplace_back(work, t);
+        work(0); for (auto &t : pool) t.join(); }
+      for (auto &x : err) if (x) std::rethrow_exception(x);
     };
     std::vector<std::mutex> slotLock(ns);
     const size_t rows = ta.global[d], colsB = tb.global[d];
@@ -494,7 +694,7 @@ inline std::array<Core4, 4> randomizedTripleProduct(const std::array<Core4, 4> &
     if (d == 3)
     {
       std::vector<Mat> M(ns, Mat::Zero(Eigen::Index(rs), 1));
-      contributions([&](size_t s, const Mat &Mc, int) { std::lock_guard<std::mutex> g(slotLock[s]); M[s] += Mc; });
+      contributions([&](size_t s, const double *Mc, int) { std::lock_guard<std::mutex> g(slotLock[s]); M[s] += Eigen::Map<const Mat>(Mc, Eigen::Index(rs), 1); });
       if (packedOut)
         emitPacked(d, rs, 1, rows, colsB, slotKey[d], [&](size_t s, double *b) { for (size_t rho = 0; rho < rs; ++rho) b[rho] = M[s](Eigen::Index(rho), 0); });
       else
@@ -508,7 +708,11 @@ inline std::array<Core4, 4> randomizedTripleProduct(const std::array<Core4, 4> &
     // Y = M Phi (rows: slot, rho), range by the Gram matrix of the (small) sketch side
     const size_t L = lr[d];
     std::vector<Mat> Y(ns, Mat::Zero(Eigen::Index(rs), Eigen::Index(L)));
-    contributions([&](size_t s, const Mat &Mc, int) { const Mat y = Mc * Phi[d]; std::lock_guard<std::mutex> g(slotLock[s]); Y[s] += y; });
+    auto tw = tpNow();
+    contributions([&](size_t s, const double *Mc, int) {
+      std::lock_guard<std::mutex> g(slotLock[s]);
+      gemmCM(false, false, Eigen::Index(rs), Eigen::Index(L), Eigen::Index(Rc), 1.0, Mc, Eigen::Index(rs), Phi[d].data(), Phi[d].rows(), 1.0, Y[s].data(), Eigen::Index(rs)); });
+    tpAdd(lrYWall, tw); tw = tpNow();
     Mat Yg = Mat::Zero(Eigen::Index(L), Eigen::Index(L));
     for (size_t s = 0; s < ns; ++s) Yg.selfadjointView<Eigen::Lower>().rankUpdate(Y[s].transpose());
     Yg.triangularView<Eigen::StrictlyUpper>() = Yg.transpose();
@@ -536,11 +740,21 @@ inline std::array<Core4, 4> randomizedTripleProduct(const std::array<Core4, 4> &
           S[d](rho, size_t(slotKey[d][s].first), size_t(slotKey[d][s].second), q) = Us(Eigen::Index(rho), Eigen::Index(q));
       }
     }
+    tpAdd(lrRangeWall, tw); tw = tpNow();
     // carry U^T M, from the contributions again (per-thread accumulators, summed in thread order)
-    std::vector<Mat> Ct(size_t(nThreadsFor(d)), Mat::Zero(Eigen::Index(r), Eigen::Index(Rc)));
-    contributions([&](size_t s, const Mat &Mc, int th) { Ct[size_t(th)].noalias() += U.middleRows(Eigen::Index(rs * s), Eigen::Index(rs)).transpose() * Mc; });
+    std::vector<Mat> Ct(static_cast<size_t>(nthLR), Mat::Zero(Eigen::Index(r), Eigen::Index(Rc)));
+    contributions([&](size_t s, const double *Mc, int th) {
+      gemmCM(true, false, Eigen::Index(r), Eigen::Index(Rc), Eigen::Index(rs), 1.0, U.data() + Eigen::Index(rs * s), U.rows(), Mc, Eigen::Index(rs),
+             1.0, Ct[size_t(th)].data(), Eigen::Index(r)); });
     Mat Cn = Ct[0]; for (size_t t = 1; t < Ct.size(); ++t) Cn += Ct[t];
+    tpAdd(lrCarryWall, tw);
     C = Cn; rs = r; ra = ra1; rd = rd1; rb = rb1;
+  }
+  if (tpTiming && packedOut)
+  {
+    std::cout << "explicit_S tripleProduct packed core norms:" << std::setprecision(15);
+    for (size_t d = 0; d < 4; ++d) { double q = 0; for (double v : (*packedOut)[d].blocks) q += v * v; std::cout << " " << std::sqrt(q); }
+    std::cout << std::setprecision(6) << std::endl;
   }
   return S;
 }
