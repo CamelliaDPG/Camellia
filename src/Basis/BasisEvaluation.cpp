@@ -887,7 +887,14 @@ Camellia::EOperator BasisEvaluation::relatedOperator(BasisPtr basis, Camellia::E
   Camellia::EOperator relatedOp = op;
   componentOfInterest = -1;
   
-  if (basis->supportsOperator(op))
+  const Camellia::EFunctionSpace fs = basis->functionSpace();
+  const bool vectorizedBasis = Camellia::functionSpaceIsVectorized(fs);
+  
+  // A vectorized basis computes its values from the component basis and supports OP_VALUE and OP_GRAD only, but it
+  // inherits a supportsOperator() that accepts every standard Intrepid operator.  So divergence and curl must be
+  // mapped to the gradient before that check (otherwise getValues() is called with OP_DIV and throws).
+  if (   !(vectorizedBasis && ( (op == Camellia::OP_CURL) || (op == Camellia::OP_DIV) ))
+      && basis->supportsOperator(op))
   {
     return relatedOp;
   }
@@ -898,9 +905,6 @@ Camellia::EOperator BasisEvaluation::relatedOperator(BasisPtr basis, Camellia::E
 //    // DEBUGGING
 //    std::cout << "BasisEvaluation::relatedOperator(), camelliaOpDIn is TRUE.\n";
 //  }
-  
-  const Camellia::EFunctionSpace fs = basis->functionSpace();
-  const bool vectorizedBasis = Camellia::functionSpaceIsVectorized(fs);
 
   if (   vectorizedBasis
          && ( (op == Camellia::OP_CURL) || (op == Camellia::OP_DIV) ) )
@@ -1013,6 +1017,10 @@ FCPtr BasisEvaluation::getComponentOfInterest(constFCPtr values, Camellia::EOper
     int numCells  = values->dimension(0);
     int numFields = values->dimension(1);
     int numPoints = values->dimension(2);
+    const int spaceDim = values->dimension(3);
+    // the 2D formula below is a scalar curl; the 3D curl of a vectorized basis is vector-valued and not handled here
+    TEUCHOS_TEST_FOR_EXCEPTION((op == Camellia::OP_CURL) && (spaceDim != 2), std::invalid_argument,
+                               "OP_CURL of a vectorized basis is only supported in 2D");
     result = Teuchos::rcp(new Camellia::FieldContainer<double>(numCells,numFields,numPoints));
     for (int cellIndex=0; cellIndex<numCells; cellIndex++)
     {
@@ -1022,11 +1030,16 @@ FCPtr BasisEvaluation::getComponentOfInterest(constFCPtr values, Camellia::EOper
         {
           if (op==Camellia::OP_DIV)
           {
-            (*result)(cellIndex,field,point) = (*values)(cellIndex,field,point,0,0) + (*values)(cellIndex,field,point,1,1);
+            double div = 0.0;
+            for (int d=0; d<spaceDim; d++)
+            {
+              div += (*values)(cellIndex,field,point,d,d);
+            }
+            (*result)(cellIndex,field,point) = div;
           }
           else if (op==Camellia::OP_CURL)
           {
-            // curl of 2D vector: d(Fx)/dy - d(Fy)/dx
+            // scalar curl of a 2D vector, d(Fy)/dx - d(Fx)/dy: values are (C,F,P,component,derivative)
             (*result)(cellIndex,field,point) = (*values)(cellIndex,field,point,1,0) - (*values)(cellIndex,field,point,0,1);
           }
         }

@@ -12,6 +12,7 @@
 #include "Teuchos_UnitTestHarness.hpp"
 
 #include "BasisCache.h"
+#include "BasisEvaluation.h"
 #include "BasisFactory.h"
 #include "BasisSumFunction.h"
 #include "CamelliaCellTools.h"
@@ -20,6 +21,7 @@
 #include "MeshFactory.h"
 #include "PoissonFormulation.h"
 #include "SerialDenseWrapper.h"
+#include "VectorizedBasis.h"
 #include "Solution.h"
 
 #include "Camellia_Integrate.hpp"
@@ -994,5 +996,63 @@ TEUCHOS_UNIT_TEST( BasisCache, SetRefCellPointsSpaceTimeSide )
     
     Camellia::FieldContainer<double> valuesActual = *basisCache->getTransformedValues(basis, op);
     TEST_COMPARE_FLOATING_ARRAYS(values, valuesActual, 1e-13);
+  }
+
+  TEUCHOS_UNIT_TEST( BasisCache, VectorizedBasisDivergence )
+  {
+    // OP_DIV and OP_CURL of a vectorized (VECTOR_HGRAD) basis: they used to throw (the basis claimed to support them
+    // directly), and the divergence formula summed the first two derivatives only.  Reference: the derivatives of the
+    // scalar component basis.
+    for (int spaceDim : {2, 3})
+    {
+      CellTopoPtr topo = (spaceDim == 2) ? CellTopology::quad() : CellTopology::hexahedron();
+      BasisPtr basis = BasisFactory::basisFactory()->getBasis(2, topo, Camellia::FUNCTION_SPACE_VECTOR_HGRAD);
+      auto vectorBasis = Teuchos::rcp_dynamic_cast<VectorizedBasis<double, FieldContainer<double>>>(basis);
+      TEST_ASSERT(vectorBasis != Teuchos::null);
+      if (vectorBasis == Teuchos::null) continue;
+      BasisPtr componentBasis = vectorBasis->getComponentBasis();
+      BasisCachePtr cache = BasisCache::basisCacheForReferenceCell(topo, 4);
+      auto div = cache->getTransformedValues(basis, Camellia::OP_DIV);   // (C, F, P)
+      const int numPoints = div->dimension(2);
+      double maxErr = 0.0, maxVal = 0.0;
+      for (int d = 0; d < spaceDim; d++)
+      {
+        auto dComp = cache->getTransformedValues(componentBasis, (Camellia::EOperator)(Camellia::OP_DX + d));   // (C, Fc, P)
+        for (int k = 0; k < componentBasis->getCardinality(); k++)
+        {
+          const int field = vectorBasis->getDofOrdinalFromComponentDofOrdinal(k, d);
+          for (int p = 0; p < numPoints; p++)
+          {
+            maxErr = std::max(maxErr, std::abs((*div)(0, field, p) - (*dComp)(0, k, p)));
+            maxVal = std::max(maxVal, std::abs((*dComp)(0, k, p)));
+          }
+        }
+      }
+      TEST_COMPARE(maxVal, >, 0.1);
+      TEST_COMPARE(maxErr, <, 1e-13 * maxVal);
+      if (spaceDim == 2)
+      {
+        // scalar curl: d(phi_y)/dx - d(phi_x)/dy
+        auto curl = cache->getTransformedValues(basis, Camellia::OP_CURL);
+        auto dx = cache->getTransformedValues(componentBasis, Camellia::OP_DX);
+        auto dy = cache->getTransformedValues(componentBasis, Camellia::OP_DY);
+        double curlErr = 0.0;
+        for (int k = 0; k < componentBasis->getCardinality(); k++)
+        {
+          const int fx = vectorBasis->getDofOrdinalFromComponentDofOrdinal(k, 0), fy = vectorBasis->getDofOrdinalFromComponentDofOrdinal(k, 1);
+          for (int p = 0; p < numPoints; p++)
+          {
+            curlErr = std::max(curlErr, std::abs((*curl)(0, fx, p) + (*dy)(0, k, p)));
+            curlErr = std::max(curlErr, std::abs((*curl)(0, fy, p) - (*dx)(0, k, p)));
+          }
+        }
+        TEST_COMPARE(curlErr, <, 1e-13 * maxVal);
+      }
+      else
+      {
+        // the scalar 2D curl formula does not apply in 3D
+        TEST_THROW(cache->getTransformedValues(basis, Camellia::OP_CURL), std::invalid_argument);
+      }
+    }
   }
 } // namespace
