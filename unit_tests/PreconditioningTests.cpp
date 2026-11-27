@@ -1812,7 +1812,12 @@ void runTestCases1D(const ProblemChoice problem, const GMGOperator::SmootherChoi
     
     // test cases are 4-tuples: (p, overlap, chebyshev degree, iterationCount)
     const int o = -1; // unused overlap
-    std::vector< std::tuple<int,int,int,int> > testCases {{2,o,8,108},{2,o,16,74},{3,o,8,140},{3,o,16,104}};
-    runTestCases3D(problem, smoother, testCases, success, out);
+    // The largest-eigenvalue estimate starts from a random vector whose layout depends on the partition.  With 10 power
+    // iterations it was rank-dependent enough to fail on 5-7 ranks (118-123 iterations against 108) and to make the
+    // preconditioner indefinite on 6 (CG breakdown for p = 2, degree 16).  With 50 the counts are 118-119, 79, 149-152,
+    // 110-111 on 1 to 16 ranks (as H1NormGalerkinChebyshev, which uses 50 for the same reason).
+    std::vector< std::tuple<int,int,int,int> > testCases {{2,o,8,118},{2,o,16,79},{3,o,8,150},{3,o,16,110}};
+    const int chebyshevMaxEigenIterations = 50;
+    runTestCases3D(problem, smoother, testCases, success, out, true, chebyshevMaxEigenIterations);
   }
 } // namespace
