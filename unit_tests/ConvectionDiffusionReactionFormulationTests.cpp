@@ -557,4 +557,46 @@ namespace
       TEST_COMPARE(u_error, <, 1e-10);
     }
   }
+
+  void testPrimalTraces(int spaceDim, Teuchos::FancyOStream &out, bool &success)
+  {
+    // primal formulation: (eps grad u - beta u, grad v) - <sigma_n, v> + (alpha u, v) = (f, v), so the flux the bilinear
+    // form implies is (eps grad u - beta u) . n (times the side parity for its single-valued global value).
+    // termTraced() of sigma_n must give that: projecting the exact solution with sigma_n from termTraced() then has
+    // zero energy error.  Data nonzero on the whole boundary.
+    FunctionPtr x = Function::xn(1), y = Function::yn(1);
+    FunctionPtr u_exact = (spaceDim == 1) ? 1.0 + x + x * x : 1.0 + x + y * y + x * y;
+    FunctionPtr beta = (spaceDim == 1) ? Function::constant(1.0) : Function::constant({1.0, 0.5});
+    const double epsilon = 1e-1, alpha = 1.0;
+    ConvectionDiffusionReactionFormulation form(ConvectionDiffusionReactionFormulation::PRIMAL, spaceDim, beta, epsilon, alpha);
+    VarPtr u = form.u(), sigma_n = form.sigma_n();
+    map<int, FunctionPtr> solnMap;
+    solnMap[u->ID()] = u_exact;
+    solnMap[sigma_n->ID()] = sigma_n->termTraced()->evaluate(solnMap);
+    const int H1Order = 3, delta_k = 2;
+    vector<double> meshDim(spaceDim, 1.0);
+    for (int numElements : {1, 2})
+    {
+      vector<int> elementCounts(spaceDim, numElements);
+      MeshPtr mesh = MeshFactory::rectilinearMesh(form.bf(), meshDim, elementCounts, H1Order, delta_k);
+      BCPtr bc = BC::bc();
+      bc->addDirichlet(u, SpatialFilter::allSpace(), u_exact);
+      RHSPtr rhs = form.rhs(form.forcingFunction(u_exact));
+      SolutionPtr soln = Solution::solution(form.bf(), mesh, bc, rhs, form.bf()->naiveNorm(spaceDim));
+      soln->projectOntoMesh(solnMap);
+      const double energyError = soln->energyErrorTotal();
+      out << spaceDim << "D, " << numElements << " elements per direction: energy error of the exact projection " << energyError << std::endl;
+      TEST_COMPARE(energyError, <, 1e-10);
+    }
+  }
+
+  TEUCHOS_UNIT_TEST( ConvectionDiffusionReactionFormulation, PrimalTraces_1D )
+  {
+    testPrimalTraces(1, out, success);
+  }
+
+  TEUCHOS_UNIT_TEST( ConvectionDiffusionReactionFormulation, PrimalTraces_2D )
+  {
+    testPrimalTraces(2, out, success);
+  }
 } // namespace

@@ -112,10 +112,13 @@ void ConvectionDiffusionReactionFormulation::init(FormulationChoice formulation,
       break;
     case PRIMAL:
       u = _vf->fieldVar(S_U, HGRAD);
+      // the bilinear form below is (eps grad u - beta u, grad v) - <sigma_n, v> + (alpha u, v), so the flux is
+      // (eps grad u - beta u) . n; in 1D the normal is carried by the flux (normal_1D); the side parity makes the
+      // global value single-valued
       if (spaceDim == 1)
-        sigma_n = _vf->fluxVar(S_SIGMA_N, (_beta * u - _epsilon * u->dx()));
+        sigma_n = _vf->fluxVar(S_SIGMA_N, (_epsilon * u->dx() - _beta * u) * (Function::normal_1D() * parity));
       else
-        sigma_n = _vf->fluxVar(S_SIGMA_N, (_beta * u - _epsilon * u->grad()) * (n * parity));
+        sigma_n = _vf->fluxVar(S_SIGMA_N, (_epsilon * u->grad() - _beta * u) * (n * parity));
       
       v = _vf->testVar(S_V, HGRAD);
       
