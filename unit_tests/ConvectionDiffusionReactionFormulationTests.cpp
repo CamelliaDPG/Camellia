@@ -520,4 +520,41 @@ namespace
     int spaceDim = 3;
     testUltraweakTraces(spaceDim, out, success);
   }
+
+  TEUCHOS_UNIT_TEST( ConvectionDiffusionReactionFormulation, UltraweakTraces_1D_NonzeroAtLeftEnd )
+  {
+    // In 1D, u_hat and sigma_n are fluxes carrying the normal: the bilinear form implies the global values
+    // u n parity and (sqrt(eps) sigma - beta u) n parity.  termTraced() must give the same values; the old definitions
+    // (u, and sqrt(eps) sigma - beta u) disagreed at the left end, where n = -1 and the side parity is +1.  The other
+    // 1D tests use u = x^2, which vanishes there.
+    FunctionPtr x = Function::xn(1);
+    FunctionPtr u_exact = 1.0 + x + x * x;
+    FunctionPtr beta = Function::constant(1.0);
+    const double epsilon = 1e-2, alpha = 3.14159;
+    ConvectionDiffusionReactionFormulation form(ConvectionDiffusionReactionFormulation::ULTRAWEAK, 1, beta, epsilon, alpha);
+    VarPtr u = form.u(), u_hat = form.u_hat(), sigma = form.sigma(), sigma_n = form.sigma_n();
+    map<int, FunctionPtr> solnMap;
+    solnMap[u->ID()] = u_exact;
+    solnMap[sigma->ID()] = sqrt(epsilon) * u_exact->dx();
+    solnMap[u_hat->ID()] = u_hat->termTraced()->evaluate(solnMap) * Function::meshSkeletonCharacteristic();
+    solnMap[sigma_n->ID()] = sigma_n->termTraced()->evaluate(solnMap);
+
+    const int H1Order = 3, delta_k = 2;
+    for (int numElements : {1, 2})
+    {
+      MeshPtr mesh = MeshFactory::rectilinearMesh(form.bf(), {1.0}, {numElements}, H1Order, delta_k);
+      BCPtr bc = BC::bc();
+      bc->addDirichlet(u_hat, SpatialFilter::allSpace(), solnMap[u_hat->ID()]);
+      RHSPtr rhs = form.rhs(form.forcingFunction(u_exact));
+      SolutionPtr soln = Solution::solution(form.bf(), mesh, bc, rhs, form.bf()->graphNorm());
+      // the exact solution, with traces from termTraced(), has zero energy error
+      soln->projectOntoMesh(solnMap);
+      TEST_COMPARE(soln->energyErrorTotal(), <, 1e-12);
+      // and the boundary data from termTraced() gives back u_exact, which is nonzero at x = 0
+      SolutionPtr solved = Solution::solution(form.bf(), mesh, bc, rhs, form.bf()->graphNorm());
+      solved->solve(Solver::getSolver(Solver::KLU, false));
+      double u_error = (u_exact - Function::solution(u, solved))->l2norm(mesh);
+      TEST_COMPARE(u_error, <, 1e-10);
+    }
+  }
 } // namespace

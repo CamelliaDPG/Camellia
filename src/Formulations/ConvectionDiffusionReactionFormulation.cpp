@@ -76,12 +76,12 @@ void ConvectionDiffusionReactionFormulation::init(FormulationChoice formulation,
       if (spaceDim > 1)
         uhat = _vf->traceVar(S_UHAT, u, uhat_space);
       else
-        uhat = _vf->fluxVar(S_UHAT, u, uhat_space); // for spaceDim==1, the "normal" component is in the flux-ness of uhat (it's a plus or minus 1)
+        uhat = _vf->fluxVar(S_UHAT, u * (Function::normal_1D() * parity), uhat_space); // for spaceDim==1, the "normal" component is in the flux-ness of uhat (it's a plus or minus 1); the side parity makes the global value single-valued, as for the 2D sigma_n
       
       if (spaceDim > 1)
         sigma_n = _vf->fluxVar(S_SIGMA_N, (sqrt_epsilon * sigma - _beta * u) * (n * parity));
       else
-        sigma_n = _vf->fluxVar(S_SIGMA_N, sqrt_epsilon * sigma - _beta * u);
+        sigma_n = _vf->fluxVar(S_SIGMA_N, (sqrt_epsilon * sigma - _beta * u) * (Function::normal_1D() * parity));
       
       v = _vf->testVar(S_V, HGRAD);
       tau = _vf->testVar(S_TAU, tauSpace);
