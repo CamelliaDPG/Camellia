@@ -37,3 +37,19 @@ if(PLANAR_MITL_TT_EIGEN_BLAS)
   target_compile_options(PlanarMITLRelativisticSpaceTimeTT PRIVATE
     "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/EigenBlasSuperLUShim.hpp")
 endif()
+
+# Opt-in: BoBa's GEMM hook (BOBA_EXTERNAL_GEMM) backed by CBLAS (Accelerate on macOS), for bfun3_sparse's GEMM stages
+# in the AMEn site applies.  BobaExternalGemm.cpp is the only translation unit that includes a BLAS header.
+option(PLANAR_MITL_TT_CBLAS "TT drivers: BoBa GEMMs through CBLAS (Accelerate on macOS)" OFF)
+if(PLANAR_MITL_TT_CBLAS)
+  foreach(target PlanarMITLRelativisticSpaceTimeTT PlanarMITLBobaDriver)
+    target_sources(${target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/BobaExternalGemm.cpp)
+    target_compile_definitions(${target} PRIVATE BOBA_EXTERNAL_GEMM)
+    if(APPLE)
+      target_link_libraries(${target} PRIVATE "-framework Accelerate")
+    else()
+      find_library(PLANAR_MITL_CBLAS_LIBRARY NAMES openblas cblas blas REQUIRED)
+      target_link_libraries(${target} PRIVATE ${PLANAR_MITL_CBLAS_LIBRARY})
+    endif()
+  endforeach()
+endif()
