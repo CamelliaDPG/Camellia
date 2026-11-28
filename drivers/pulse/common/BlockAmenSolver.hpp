@@ -3,6 +3,7 @@
 #include "BobaTypes.hpp"
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <functional>
 #include <iostream>
 #include <random>
@@ -145,6 +146,10 @@ boba::BlockVector<host_tt_vector<D>> solveAmen(
   solver.site_shift = options.siteShift;
   solver.cg_energy_tolerance = options.siteCGEnergyTolerance;
   solver.packed_operator = packedOperator;   // when set, matrix's cores are placeholders (see TensorTrainAMENBlock)
+  // CAMELLIA_AMEN_SITE_FP32=1: mixed-precision site CG (single-precision corrections, double residuals; packed operator
+  // only); CAMELLIA_AMEN_SITE_FP32_FLOOR: the inner relative-accuracy floor (default 1e-4)
+  if (const char *v = std::getenv("CAMELLIA_AMEN_SITE_FP32")) solver.mixed_precision_site_solve = std::atoi(v) != 0;
+  if (const char *v = std::getenv("CAMELLIA_AMEN_SITE_FP32_FLOOR")) solver.mixed_precision_inner_floor = std::atof(v);
   if (options.rieszTolerance > 0) { solver.local_solution_svd_tolerance_relative_per_block = {options.rieszTolerance}; }
   // a caller residual is cheap: certify by it after every sweep (the largest local residual can stall above the
   // tolerance while |A x - b| / |b| is already below it)
@@ -154,6 +159,9 @@ boba::BlockVector<host_tt_vector<D>> solveAmen(
   auto result = solver.solve(matrix, rhs, guess ? *guess : initialGuess(rhs, options.seed), generator,
                              [&](const boba::BlockVector<host_tt_vector<D>> &x) { return globalResidual ? globalResidual(x) : -1.0; });
   if (options.siteCG) std::cout << "block AMEn: site CG fallbacks to GMRES " << solver.cg_fallbacks << std::endl;
+  if (solver.mixed_precision_site_solve)
+    std::cout << "block AMEn: mixed-precision site solves " << solver.mixed_solves << ", refinement passes " << solver.mixed_passes
+              << ", fallbacks to double CG " << solver.mixed_fallbacks << std::endl;
   return result;
 }
 
