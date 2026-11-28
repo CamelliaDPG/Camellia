@@ -2313,7 +2313,85 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
       }
       std::exit(0);
     }
-    BlockVector yS = anySplit ? solveSplitAxes(sysS, rhsS, axes, opt.split, 1e-14, opt.amen, false)
+    // CAMELLIA_EXPLICIT_S_FULL_PCG=1 (baseline, 11-28 audit D.2): solve S~ y = c~ by PCG on full vectors with the exact
+    // matrix-free S~ (applyFull) instead of AMEn on the compressed S~; preconditioner: the exact Jacobi diagonal when this
+    // solve computed it (a slab's first solve; else the Kronecker scaling alone).  Warm start from the previous iterate.
+    // Stops when the Hestenes-Stiefel estimate of the energy error, delayed by d steps, is below 0.7 theta eta (eta^2 =
+    // J - e_s^2, J tracked by the energy decrease); the staged test below then checks the TT-rounded result as for AMEn.
+    // _PCG_DELAY (10), _PCG_MAXITS (5000), _PCG_ROUND (relative TT rounding of the result, 1e-6).
+    const bool fullPCG = std::getenv("CAMELLIA_EXPLICIT_S_FULL_PCG") && std::atoi(std::getenv("CAMELLIA_EXPLICIT_S_FULL_PCG")) != 0;
+    auto solveFullPCG = [&]() {
+      const auto tp = clock::now();
+      const int delay = std::getenv("CAMELLIA_EXPLICIT_S_PCG_DELAY") ? std::atoi(std::getenv("CAMELLIA_EXPLICIT_S_PCG_DELAY")) : 10;
+      const int maxIts = std::getenv("CAMELLIA_EXPLICIT_S_PCG_MAXITS") ? std::atoi(std::getenv("CAMELLIA_EXPLICIT_S_PCG_MAXITS")) : 5000;
+      const double roundTol = std::getenv("CAMELLIA_EXPLICIT_S_PCG_ROUND") ? std::atof(std::getenv("CAMELLIA_EXPLICIT_S_PCG_ROUND")) : 1e-6;
+      energySetup();
+      std::vector<Eigen::VectorXd> y(nt), c(nt), dinv(nt);
+      const bool warm = opt.iterate && opt.iterate->block_size == nt;
+      for (size_t a = 0; a < nt; ++a)
+      {
+        c[a] = toFull(ct[a]);
+        y[a] = warm ? toFull((*opt.iterate)(a)) : Eigen::VectorXd::Zero(c[a].size());
+        dinv[a] = Eigen::VectorXd::Ones(c[a].size());
+        if (diagValid)
+        {
+          const auto &n = blocks[a].global;
+          for (size_t g = 0; g < fullSize[a]; ++g)
+          {
+            size_t q = g; double pv = 1;
+            for (size_t d = 0; d < 4; ++d) { pv *= pf[a][d](q % n[d]); q /= n[d]; }
+            pv *= rAt(a, long(g));
+            const double dg = pv * pv * diag[a](Eigen::Index(g));
+            if (dg > 0) dinv[a](Eigen::Index(g)) = 1.0 / dg;
+          }
+        }
+      }
+      auto fdot = [&](const std::vector<Eigen::VectorXd> &u, const std::vector<Eigen::VectorXd> &w) { double d = 0; for (size_t a = 0; a < nt; ++a) d += u[a].dot(w[a]); return d; };
+      double tApply = 0;
+      auto apply = [&](const std::vector<Eigen::VectorXd> &v) { const auto t1 = clock::now(); auto q = applyFull(v); tApply += seconds(t1); return q; };
+      std::vector<Eigen::VectorXd> r(nt), z(nt), p(nt);
+      { const auto Sy = apply(y); for (size_t a = 0; a < nt; ++a) r[a] = c[a] - Sy[a]; }
+      double J = J0 - fdot(c, y) - fdot(y, r);   // J(y) = J0 - 2 c^T y + y^T S y, with S y = c - r
+      for (size_t a = 0; a < nt; ++a) { z[a] = dinv[a].cwiseProduct(r[a]); p[a] = z[a]; }
+      double rz = fdot(r, z);
+      std::vector<double> dec;
+      int k = 0; double es2 = -1, eta2 = -1; bool stop = false;
+      const double s0 = std::sqrt(J0);
+      while (k < maxIts && rz > 0)
+      {
+        const auto q = apply(p);
+        const double pq = fdot(p, q);
+        if (!(pq > 0)) { std::cout << "explicit_S pcg: non-positive curvature at step " << k << std::endl; break; }
+        const double alpha = rz / pq;
+        for (size_t a = 0; a < nt; ++a) { y[a] += alpha * p[a]; r[a] -= alpha * q[a]; }
+        dec.push_back(alpha * rz); J -= alpha * rz; ++k;
+        if (k >= delay)
+        {
+          es2 = 0; for (int j = k - delay; j < k; ++j) es2 += dec[size_t(j)];   // >= e_s^2 at step k - delay - lower bound
+          eta2 = std::max(0.0, J - es2);
+          if (opt.theta > 0 && std::sqrt(es2) <= 0.7 * opt.theta * std::sqrt(eta2)) stop = true;
+        }
+        if (k % 50 == 0 || stop)
+          std::cout << "explicit_S pcg: step " << k << " J/J0 " << J / J0 << " e_s/sqrt(J0) ~ " << (es2 >= 0 ? std::sqrt(es2) / s0 : -1.0)
+                    << " eta/sqrt(J0) ~ " << (eta2 >= 0 ? std::sqrt(eta2) / s0 : -1.0) << " (" << seconds(tp) << " s)" << std::endl;
+        if (stop) break;
+        for (size_t a = 0; a < nt; ++a) z[a] = dinv[a].cwiseProduct(r[a]);
+        const double rzNew = fdot(r, z), beta = rzNew / rz; rz = rzNew;
+        for (size_t a = 0; a < nt; ++a) p[a] = z[a] + beta * p[a];
+      }
+      const double tSolve = seconds(tp);
+      const auto tt = clock::now();
+      BlockVector out(nt);
+      for (size_t a = 0; a < nt; ++a) out(a) = toTT(y[a], system.sizes[a + 1], roundTol);
+      std::cout << "explicit_S pcg: " << k << " steps (" << (stop ? "energy stop" : "limit") << ", " << (warm ? "warm" : "cold") << " start, "
+                << (diagValid ? "exact Jacobi" : "Kronecker scaling only") << ") " << tSolve << " s (apply " << tApply << " s, "
+                << tApply / std::max(1, k + 1) << " s each), to TT " << seconds(tt) << " s, ranks(y)=";
+      for (size_t a = 0; a < nt; ++a) std::cout << (a ? "," : "") << maxRank4(out(a));
+      std::cout << std::endl;
+      return out;
+    };
+    BlockVector yS = fullPCG ? solveFullPCG()
+                   : anySplit ? solveSplitAxes(sysS, rhsS, axes, opt.split, 1e-14, opt.amen, false)
                               : DpgBoba::solveAmen(sysS.matrix, rhsS, amenOpt, std::function<double(const BlockVector &)>(residualS),
                                                    packedMode ? &packedS : nullptr,
                                                    (opt.iterate && opt.iterate->block_size == nt) ? opt.iterate : nullptr);
