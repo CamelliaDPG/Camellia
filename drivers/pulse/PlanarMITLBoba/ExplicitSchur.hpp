@@ -2318,7 +2318,7 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
     // solve computed it (a slab's first solve; else the Kronecker scaling alone).  Warm start from the previous iterate.
     // Stops when the Hestenes-Stiefel estimate of the energy error, delayed by d steps, is below 0.7 theta eta (eta^2 =
     // J - e_s^2, J tracked by the energy decrease); the staged test below then checks the TT-rounded result as for AMEn.
-    // _PCG_DELAY (10), _PCG_MAXITS (5000), _PCG_ROUND (relative TT rounding of the result, 1e-6).
+    // _PCG_DELAY (10), _PCG_MAXITS (5000), _PCG_ROUND (relative TT rounding of the result, 1e-6), _PCG_COLD (zero start).
     const bool fullPCG = std::getenv("CAMELLIA_EXPLICIT_S_FULL_PCG") && std::atoi(std::getenv("CAMELLIA_EXPLICIT_S_FULL_PCG")) != 0;
     auto solveFullPCG = [&]() {
       const auto tp = clock::now();
@@ -2327,7 +2327,8 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
       const double roundTol = std::getenv("CAMELLIA_EXPLICIT_S_PCG_ROUND") ? std::atof(std::getenv("CAMELLIA_EXPLICIT_S_PCG_ROUND")) : 1e-6;
       energySetup();
       std::vector<Eigen::VectorXd> y(nt), c(nt), dinv(nt);
-      const bool warm = opt.iterate && opt.iterate->block_size == nt;
+      // CAMELLIA_EXPLICIT_S_PCG_COLD=1: start from zero even when a previous iterate is available
+      const bool warm = opt.iterate && opt.iterate->block_size == nt && !std::getenv("CAMELLIA_EXPLICIT_S_PCG_COLD");
       for (size_t a = 0; a < nt; ++a)
       {
         c[a] = toFull(ct[a]);
