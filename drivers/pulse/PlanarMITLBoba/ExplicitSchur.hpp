@@ -114,6 +114,9 @@ struct ExplicitSchurOptions
     // the scaling P of every block from the slab's first solve (the exact Jacobi diagonal moves ~0.3-0.5% between
     // substeps, 11-26 audit); later solves of the slab reuse it and skip the dense element loop (fast rhs)
     std::vector<std::array<Eigen::VectorXd, 4>> pfAll;
+    // the exact Jacobi diagonal of every block from the slab's first solve (CAMELLIA_EXPLICIT_S_FULL_PCG: the
+    // preconditioner of later solves, whose fast rhs skips the diagonal; only a preconditioner, so it may lag)
+    std::vector<Eigen::VectorXd> diagAll;
   };
   // S~ reuse (in): the relative fixed-point change of f in the previous solve of this slab (-1: none, e.g. a slab's
   // first substep or a retry).  The fields of this solve come from that f, so it measures how far the f-block of B moved.
@@ -1354,7 +1357,13 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
   auto cachedTracePair = [&](size_t a, size_t b) {
     return useSCache && blocks[a].normal >= 0 && blocks[b].normal >= 0;
   };
-  if (buildMode == "tt" || buildMode == "compare")
+  // CAMELLIA_EXPLICIT_S_FULL_PCG=1: the solve is full-vector PCG with the exact matrix-free operator (see the solve
+  // below); no S~ is built
+  const bool fullPCG = std::getenv("CAMELLIA_EXPLICIT_S_FULL_PCG") && std::atoi(std::getenv("CAMELLIA_EXPLICIT_S_FULL_PCG")) != 0;
+  if (fullPCG && opt.solver != "amen") throw std::invalid_argument("CAMELLIA_EXPLICIT_S_FULL_PCG runs in the amen solver's place (--explicitSchurSolver=amen)");
+  if (fullPCG) std::cout << "explicit_S full-vector PCG: no S~ build" << std::endl;
+  if (opt.sCache && diagValid) opt.sCache->diagAll = diag;
+  if (!fullPCG && (buildMode == "tt" || buildMode == "compare"))
   {
     const auto tb0 = clock::now(); const double cpuB = ExplicitSchurDetail::cpuSeconds();
     const Sizes tsz = system.sizes[0];
@@ -1669,10 +1678,10 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
       std::cout << "explicit_S sym check block " << system.names[a + 1] << ": asymmetry mean " << mean << " max " << worst << std::endl;
     }
   }
-  if (buildMode == "tt") { S.swap(Stt); std::vector<std::vector<TTMatrix>>().swap(Stt); pi = pairs.size(); }
+  if (buildMode == "tt" || fullPCG) { S.swap(Stt); std::vector<std::vector<TTMatrix>>().swap(Stt); pi = pairs.size(); }
   // trace-trace blocks from the cache (see ExplicitSchurOptions::sCache); the rest are built below
   std::vector<std::pair<size_t, size_t>> buildPairs = pairs;
-  if (useSCache && buildMode == "dense")
+  if (useSCache && buildMode == "dense" && !fullPCG)
   {
     buildPairs.clear();
     size_t reused = 0;
@@ -2169,7 +2178,7 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
     const auto ta = clock::now(); const double cpuA = ExplicitSchurDetail::cpuSeconds();
     System sysS;
     sysS.matrix = BlockMatrix(nt, nt);
-    for (size_t a = 0; a < nt; ++a) for (size_t b = 0; b < nt; ++b) sysS.matrix({a, b}) = St[a][b];
+    if (!fullPCG) for (size_t a = 0; a < nt; ++a) for (size_t b = 0; b < nt; ++b) sysS.matrix({a, b}) = St[a][b];
     for (size_t a = 0; a < nt; ++a) { sysS.names.push_back(system.names[a + 1]); sysS.sizes.push_back(system.sizes[a + 1]); }
     BlockVector rhsS(nt); for (size_t a = 0; a < nt; ++a) { rhsS(a) = ct[a]; DpgBoba::round(rhsS(a), 0.1 * opt.amen.roundingTolerance); }
     // AMEn's convergence certificate by the matrix-free apply on full vectors (the TT product S~ y has ranks
@@ -2319,8 +2328,9 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
     // Stops when the Hestenes-Stiefel estimate of the energy error, delayed by d steps, is below 0.7 theta eta (eta^2 =
     // J - e_s^2, J tracked by the energy decrease); the staged test below then checks the TT-rounded result as for AMEn.
     // _PCG_DELAY (10), _PCG_MAXITS (5000), _PCG_ROUND (relative TT rounding of the result, 1e-6), _PCG_COLD (zero start).
-    const bool fullPCG = std::getenv("CAMELLIA_EXPLICIT_S_FULL_PCG") && std::atoi(std::getenv("CAMELLIA_EXPLICIT_S_FULL_PCG")) != 0;
-    auto solveFullPCG = [&]() {
+    // start: a full-vector iterate (a later pass), else the previous TT iterate (warm), else zero; thetaScale tightens
+    // the stopping target (later passes)
+    auto solveFullPCG = [&](const std::vector<Eigen::VectorXd> *start, double thetaScale) {
       const auto tp = clock::now();
       const int delay = std::getenv("CAMELLIA_EXPLICIT_S_PCG_DELAY") ? std::atoi(std::getenv("CAMELLIA_EXPLICIT_S_PCG_DELAY")) : 10;
       const int maxIts = std::getenv("CAMELLIA_EXPLICIT_S_PCG_MAXITS") ? std::atoi(std::getenv("CAMELLIA_EXPLICIT_S_PCG_MAXITS")) : 5000;
@@ -2328,13 +2338,14 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
       energySetup();
       std::vector<Eigen::VectorXd> y(nt), c(nt), dinv(nt);
       // CAMELLIA_EXPLICIT_S_PCG_COLD=1: start from zero even when a previous iterate is available
-      const bool warm = opt.iterate && opt.iterate->block_size == nt && !std::getenv("CAMELLIA_EXPLICIT_S_PCG_COLD");
+      const bool warm = start == nullptr && opt.iterate && opt.iterate->block_size == nt && !std::getenv("CAMELLIA_EXPLICIT_S_PCG_COLD");
+      const std::vector<Eigen::VectorXd> *dsrc = diagValid ? &diag : (opt.sCache && opt.sCache->diagAll.size() == nt ? &opt.sCache->diagAll : nullptr);
       for (size_t a = 0; a < nt; ++a)
       {
         c[a] = toFull(ct[a]);
-        y[a] = warm ? toFull((*opt.iterate)(a)) : Eigen::VectorXd::Zero(c[a].size());
+        y[a] = start ? (*start)[a] : warm ? toFull((*opt.iterate)(a)) : Eigen::VectorXd::Zero(c[a].size());
         dinv[a] = Eigen::VectorXd::Ones(c[a].size());
-        if (diagValid)
+        if (dsrc && (*dsrc)[a].size() == c[a].size())
         {
           const auto &n = blocks[a].global;
           for (size_t g = 0; g < fullSize[a]; ++g)
@@ -2342,7 +2353,7 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
             size_t q = g; double pv = 1;
             for (size_t d = 0; d < 4; ++d) { pv *= pf[a][d](q % n[d]); q /= n[d]; }
             pv *= rAt(a, long(g));
-            const double dg = pv * pv * diag[a](Eigen::Index(g));
+            const double dg = pv * pv * (*dsrc)[a](Eigen::Index(g));
             if (dg > 0) dinv[a](Eigen::Index(g)) = 1.0 / dg;
           }
         }
@@ -2370,7 +2381,7 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
         {
           es2 = 0; for (int j = k - delay; j < k; ++j) es2 += dec[size_t(j)];   // >= e_s^2 at step k - delay - lower bound
           eta2 = std::max(0.0, J - es2);
-          if (opt.theta > 0 && std::sqrt(es2) <= 0.7 * opt.theta * std::sqrt(eta2)) stop = true;
+          if (opt.theta > 0 && std::sqrt(es2) <= 0.7 * thetaScale * opt.theta * std::sqrt(eta2)) stop = true;
         }
         if (k % 50 == 0 || stop)
           std::cout << "explicit_S pcg: step " << k << " J/J0 " << J / J0 << " e_s/sqrt(J0) ~ " << (es2 >= 0 ? std::sqrt(es2) / s0 : -1.0)
@@ -2384,14 +2395,14 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
       const auto tt = clock::now();
       BlockVector out(nt);
       for (size_t a = 0; a < nt; ++a) out(a) = toTT(y[a], system.sizes[a + 1], roundTol);
-      std::cout << "explicit_S pcg: " << k << " steps (" << (stop ? "energy stop" : "limit") << ", " << (warm ? "warm" : "cold") << " start, "
-                << (diagValid ? "exact Jacobi" : "Kronecker scaling only") << ") " << tSolve << " s (apply " << tApply << " s, "
+      std::cout << "explicit_S pcg: " << k << " steps (" << (stop ? "energy stop" : "limit") << ", " << (start ? "pass" : warm ? "warm" : "cold") << " start, "
+                << (diagValid ? "exact Jacobi" : dsrc ? "exact Jacobi of the slab's first solve" : "Kronecker scaling only") << ") " << tSolve << " s (apply " << tApply << " s, "
                 << tApply / std::max(1, k + 1) << " s each), to TT " << seconds(tt) << " s, ranks(y)=";
       for (size_t a = 0; a < nt; ++a) std::cout << (a ? "," : "") << maxRank4(out(a));
       std::cout << std::endl;
       return out;
     };
-    BlockVector yS = fullPCG ? solveFullPCG()
+    BlockVector yS = fullPCG ? solveFullPCG(nullptr, 1.0)
                    : anySplit ? solveSplitAxes(sysS, rhsS, axes, opt.split, 1e-14, opt.amen, false)
                               : DpgBoba::solveAmen(sysS.matrix, rhsS, amenOpt, std::function<double(const BlockVector &)>(residualS),
                                                    packedMode ? &packedS : nullptr,
@@ -2448,6 +2459,12 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
         std::cout << "explicit_S staged: stop after " << it << " passes, e_s in [" << E.esEst / s0 << ", " << E.esHi / s0
                   << "] <= theta eta = " << opt.theta * E.etaEst / s0 << " (relative to sqrt(J0))" << std::endl;
         break;
+      }
+      if (fullPCG)
+      {
+        std::cout << "explicit_S pass " << it + 1 << ": full-vector PCG continued from the current iterate (target x" << std::pow(0.5, it + 1) << ")" << std::endl;
+        yS = solveFullPCG(&yFull, std::pow(0.5, it + 1));
+        continue;
       }
       BlockVector rhsR(nt);
       for (size_t a = 0; a < nt; ++a) rhsR(a) = toTT(target[a], system.sizes[a + 1], opt.refineRhsTolerance);
