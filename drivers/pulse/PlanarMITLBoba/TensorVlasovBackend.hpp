@@ -349,7 +349,9 @@ makeTensorVlasovBackend(std::shared_ptr<TensorVlasovBackendState> state)
     std::cout << "TT Vlasov backend: slab " << state->slabOrdinal << " substep " << substep + 1 << " field ranks "
               << slab.fieldRanks()[0] << "," << slab.fieldRanks()[1] << " |E| max " << Ex.cwiseAbs().maxCoeff() << " |B| max "
               << By.cwiseAbs().maxCoeff() << " n_emit " << state->inflowDensity() << " rel_change " << change << " eta_rel " << etaRel << " e_s/eta "
-              << (slab.energy().eta > 0 ? slab.energy().es / slab.energy().eta : -1.0) << " fixed_point_tol " << form.fixedPointTolerance() << " amen_scale " << state->amenScale
+              << (slab.energy().eta > 0 ? slab.energy().es / slab.energy().eta : -1.0)
+              << (slab.energy().J0 < 0 ? "" : slab.energy().checkPassed ? " check passed" : slab.energy().esLowerBound ? " check FAILED (e_s/eta a lower bound)" : " check not passed")
+              << " fixed_point_tol " << form.fixedPointTolerance() << " amen_scale " << state->amenScale
               << " seconds " << seconds << " (sampling " << sampleSeconds << (fallbackCells ? " with point fallback" : "") << ", moments "
               << momentSeconds << ")" << std::endl;
     return change;

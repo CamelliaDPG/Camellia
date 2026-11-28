@@ -71,7 +71,9 @@ struct ExplicitSchurOptions
   bool computeErrorRepresentation = true;
   // amen (out): the energy brackets of the returned solution, J = eta^2 + e_s^2 (J0 = J(0)): the DPG estimate eta and
   // the solver error e_s (CG estimate esEst, upper estimate esHi), from the last energy report
-  struct EnergyResult { double J0 = -1, J = -1, eta = -1, es = -1, esHi = -1, residual = -1; };   // residual: |r~|/|c~|
+  // residual: |r~|/|c~|.  esLowerBound: es is only a lower bound (the check failed, or stopped undecided at its step cap);
+  // checkPassed: the solver-error check accepted this iterate (11-28 audit 4.3)
+  struct EnergyResult { double J0 = -1, J = -1, eta = -1, es = -1, esHi = -1, residual = -1; bool esLowerBound = false, checkPassed = false; };
   EnergyResult *energy = nullptr;
   // assemble-then-compress build: a cache of the trace-trace blocks of S~ = P S P.  With the separable (graph-oplus)
   // test norm, G^{-1} and the trace blocks of B are field-independent, so S~_ab for two trace blocks (and their
@@ -2101,48 +2103,74 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
               << J0 << " (" << seconds(tl) << " s)" << std::endl;
   };
   // rn: the absolute |r~| = |c~ - S~ y| (matrix-free, exact S~)
-  struct EnergyBrackets { double J, esLo, esHi, etaLo, etaHi, esEst, etaEst; };
-  // e_s^2 = r^T S~^{-1} r by CG from zero (Hestenes-Stiefel / Gauss quadrature): {lower bound, upper bound, steps}
+  struct EnergyBrackets { double J, esLo, esHi, etaLo, etaHi, esEst, etaEst; int status; };   // status: see cgEnergy
+  // The inverse of S~'s exact Jacobi diagonal (S~ = P S P: diag = (pv)^2 diag(S)); from this solve's element loop, else
+  // the slab's first solve (S cache), else none (ones).  Computed once per call.
+  std::vector<Eigen::VectorXd> jacobiInvS; double jacobiMaxDiag = 0; bool jacobiExact = false;
+  auto jacobiInv = [&]() -> const std::vector<Eigen::VectorXd> & {
+    if (!jacobiInvS.empty()) return jacobiInvS;
+    jacobiInvS.resize(nt);
+    const std::vector<Eigen::VectorXd> *dsrc = diagValid ? &diag : (opt.sCache && opt.sCache->diagAll.size() == nt ? &opt.sCache->diagAll : nullptr);
+    jacobiExact = dsrc != nullptr;
+    for (size_t a = 0; a < nt; ++a)
+    {
+      jacobiInvS[a] = Eigen::VectorXd::Ones(Eigen::Index(fullSize[a]));
+      if (!dsrc || (*dsrc)[a].size() != Eigen::Index(fullSize[a])) { jacobiMaxDiag = std::max(jacobiMaxDiag, 1.0); continue; }
+      const auto &n = blocks[a].global;
+      for (size_t g = 0; g < fullSize[a]; ++g)
+      {
+        size_t q = g; double pv = 1;
+        for (size_t d = 0; d < 4; ++d) { pv *= pf[a][d](q % n[d]); q /= n[d]; }
+        pv *= rAt(a, long(g));
+        const double dg = pv * pv * (*dsrc)[a](Eigen::Index(g));
+        if (dg > 0) { jacobiInvS[a](Eigen::Index(g)) = 1.0 / dg; jacobiMaxDiag = std::max(jacobiMaxDiag, dg); }
+      }
+    }
+    return jacobiInvS;
+  };
+  // e_s^2 = r^T S~^{-1} r by Jacobi-preconditioned CG from zero (11-28 audit 3, 4.3).  The partial sums
+  // sum_j alpha_j r_j^T z_j are monotone lower bounds.  No upper bound is claimed: the earlier one used the smallest
+  // Ritz value as lambda_min, which overestimates lambda_min, so it was not a bound.  Status:
+  //   1 failed:    the lower bound exceeds theta eta (eta^2 <= J - sum): rigorous; CG stops at once
+  //   0 converged: the last 8 terms add less than energyCGTolerance of the sum; the estimate sqrt(sum) is then judged
+  //                with a safety factor (CAMELLIA_EXPLICIT_S_ES_SAFETY, default 1.25) by the staged test
+  //   2 cap:       energyCGSteps reached, undecided (treated as failed)
+  // Ritz values of the preconditioned operator give lambda_max(S~) <= lambda_max(D^-1 S~) max(D) for the rounding rules.
   auto cgEnergy = [&](const std::vector<Eigen::VectorXd> &r0, double J) {
     auto fdot = [&](const std::vector<Eigen::VectorXd> &u, const std::vector<Eigen::VectorXd> &w) { double d = 0; for (size_t a = 0; a < nt; ++a) d += u[a].dot(w[a]); return d; };
-    std::vector<Eigen::VectorXd> r = r0, p = r0;
-    double rz = fdot(r, r), sum = 0, alphaPrev = 0, betaPrev = 0;
+    const auto &dinv = jacobiInv();
+    std::vector<Eigen::VectorXd> r = r0, z(nt), p(nt);
+    for (size_t a = 0; a < nt; ++a) { z[a] = dinv[a].cwiseProduct(r[a]); p[a] = z[a]; }
+    double rz = fdot(r, z), sum = 0, alphaPrev = 0, betaPrev = 0;
     std::vector<double> terms, dd, ee;
-    int k = 0;
-    // Ritz values of the CG (Lanczos) tridiagonal, folded into the run-wide lambda_min/max
-    auto updateRitz = [&]() {
-      const size_t m = dd.size(); Mat Tm = Mat::Zero(m, m);
-      for (size_t i = 0; i < m; ++i) { Tm(i, i) = dd[i]; if (i + 1 < m) Tm(i, i + 1) = Tm(i + 1, i) = ee[i]; }
-      const Eigen::VectorXd ritz = Eigen::SelfAdjointEigenSolver<Mat>(Tm).eigenvalues();
-      ritzLmin = ritzLmin > 0 ? std::min(ritzLmin, ritz(0)) : ritz(0);
-      ritzLmax = std::max(ritzLmax, ritz(m - 1));
-    };
+    int k = 0, status = 2;
     while (k < opt.energyCGSteps && rz > 0)
     {
       const auto q = applyFull(p);
       const double alpha = rz / fdot(p, q);
       terms.push_back(alpha * rz); sum += alpha * rz;
-      for (size_t a = 0; a < nt; ++a) r[a] -= alpha * q[a];
-      const double rzNew = fdot(r, r), beta = rzNew / rz;
+      for (size_t a = 0; a < nt; ++a) { r[a] -= alpha * q[a]; z[a] = dinv[a].cwiseProduct(r[a]); }
+      const double rzNew = fdot(r, z), beta = rzNew / rz;
       dd.push_back(1.0 / alpha + (k > 0 ? betaPrev / alphaPrev : 0.0)); ee.push_back(std::sqrt(std::abs(beta)) / alpha);
       alphaPrev = alpha; betaPrev = beta;
-      for (size_t a = 0; a < nt; ++a) p[a] = r[a] + beta * p[a];
+      for (size_t a = 0; a < nt; ++a) p[a] = z[a] + beta * p[a];
       rz = rzNew; ++k;
-      updateRitz();
-      if (opt.theta > 0 && k >= opt.energyCGMinSteps)
-      {
-        const double upper = sum + rz / ritzLmin;
-        const double etaLow = std::sqrt(std::max(0.0, J - upper)), etaHigh = std::sqrt(std::max(0.0, J - sum));
-        if (std::sqrt(upper) <= opt.theta * etaLow || std::sqrt(sum) > opt.theta * etaHigh) break;   // decided
-      }
-      if (k >= 4)
+      if (opt.theta > 0 && std::sqrt(sum) > opt.theta * std::sqrt(std::max(0.0, J - sum))) { status = 1; break; }
+      if (k >= 8)
       {
         double tail = 0;
-        for (size_t j = terms.size() - 4; j < terms.size(); ++j) tail += terms[j];
-        if (tail < opt.energyCGTolerance * sum) break;
+        for (size_t j = terms.size() - 8; j < terms.size(); ++j) tail += terms[j];
+        if (tail < opt.energyCGTolerance * sum) { status = 0; break; }
       }
     }
-    return std::array<double, 3>{sum, sum + rz / ritzLmin, double(k)};
+    if (!dd.empty())
+    {
+      const size_t m = dd.size(); Mat Tm = Mat::Zero(Eigen::Index(m), Eigen::Index(m));
+      for (size_t i = 0; i < m; ++i) { Tm(Eigen::Index(i), Eigen::Index(i)) = dd[i]; if (i + 1 < m) Tm(Eigen::Index(i), Eigen::Index(i + 1)) = Tm(Eigen::Index(i + 1), Eigen::Index(i)) = ee[i]; }
+      const double lmaxPrec = Eigen::SelfAdjointEigenSolver<Mat>(Tm, Eigen::EigenvaluesOnly).eigenvalues().maxCoeff();
+      ritzLmax = std::max(ritzLmax, lmaxPrec * jacobiMaxDiag);
+    }
+    return std::array<double, 3>{sum, double(status), double(k)};
   };
   // r: the residual c~ - S~ y on full vectors (matrix-free, exact S~)
   // J(y) = J(0) - 2 c~^T y + y^T S~ y (exact: S~ y is the exact matrix-free apply the residual already needs), with
@@ -2161,16 +2189,16 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
                 << std::setprecision(6) << " (relative difference " << std::abs(J - Jloop) / Jloop << ")" << std::endl;
     }
     const auto cg = cgEnergy(r, J);
-    const double lo = rn2 / ritzLmax, hi = rn2 / ritzLmin;
+    const int status = int(cg[1]);
     const double esEst = std::sqrt(cg[0]), etaEst = std::sqrt(std::max(0.0, J - cg[0]));
-    const double etaLo = std::sqrt(std::max(0.0, J - hi)), etaHi = std::sqrt(std::max(0.0, J - lo));
+    const char *what = status == 0 ? "converged estimate" : status == 1 ? "FAILED: lower bound above theta eta" : "undecided at the step cap: lower bound";
     std::cout << "explicit_S energy " << tag << ": J=" << std::setprecision(12) << J << std::setprecision(6) << " sqrt(J/J0)=" << std::sqrt(J) / s0
-              << " e_s/sqrt(J0) in [" << std::sqrt(lo) / s0 << ", " << std::sqrt(hi) / s0 << "]"
-              << " CG (" << int(cg[2]) << " steps): e_s/sqrt(J0) in [" << esEst / s0 << ", " << std::sqrt(cg[1]) / s0 << "]"
-              << " eta/sqrt(J0) ~ " << etaEst / s0 << " e_s/eta ~ " << (etaEst > 0 ? esEst / etaEst : std::numeric_limits<double>::infinity())
-              << " (<= " << (etaLo > 0 ? std::sqrt(cg[1]) / std::sqrt(std::max(0.0, J - cg[1])) : std::numeric_limits<double>::infinity()) << ")"
-              << " (" << seconds(te) << " s)" << std::endl;
-    return EnergyBrackets{J, std::sqrt(lo), std::sqrt(cg[1]), etaLo, etaHi, esEst, etaEst};
+              << " PCG (" << int(cg[2]) << " steps, " << (jacobiExact ? "exact Jacobi" : "no Jacobi") << "): e_s/sqrt(J0) "
+              << (status == 0 ? "~ " : ">= ") << esEst / s0 << " eta/sqrt(J0) " << (status == 0 ? "~ " : "<= ") << etaEst / s0
+              << " e_s/eta " << (status == 0 ? "~ " : ">= ") << (etaEst > 0 ? esEst / etaEst : std::numeric_limits<double>::infinity())
+              << " (" << what << ") (" << seconds(te) << " s)" << std::endl;
+    (void)rn2;
+    return EnergyBrackets{J, esEst, esEst, etaEst, etaEst, esEst, etaEst, status};
   };
   if (opt.solver == "amen")
   {
@@ -2379,9 +2407,12 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
         const double alpha = rz / pq;
         for (size_t a = 0; a < nt; ++a) { y[a] += alpha * p[a]; r[a] -= alpha * q[a]; }
         dec.push_back(alpha * rz); J -= alpha * rz; ++k;
-        if (k >= delay)
+        // the delay grows with the iteration count (a plateau of slow convergence looks like convergence over a short
+        // window; 11-28 audit 6)
+        const int delayK = std::max(delay, k / 4);
+        if (k >= delayK)
         {
-          es2 = 0; for (int j = k - delay; j < k; ++j) es2 += dec[size_t(j)];   // >= e_s^2 at step k - delay - lower bound
+          es2 = 0; for (int j = k - delayK; j < k; ++j) es2 += dec[size_t(j)];   // >= e_s^2 at step k - delay - lower bound
           eta2 = std::max(0.0, J - es2);
           if (opt.theta > 0 && std::sqrt(es2) <= 0.7 * thetaScale * opt.theta * std::sqrt(eta2)) stop = true;
         }
@@ -2430,16 +2461,23 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
       for (size_t a = 0; a < nt; ++a) { cF[a] = toFull(ct[a]); target[a] = cF[a] - Sy[a]; rn += target[a].squaredNorm(); cn += cF[a].squaredNorm(); }
       rn = std::sqrt(rn);
       const auto E = reportEnergy(it == 0 ? "solve" : "pass " + std::to_string(it), yVec(yS), yFull, cF, Sy, target);
-      const ExplicitSchurOptions::EnergyResult Enow{J0, E.J, E.etaEst, E.esEst, E.esHi, rn / std::sqrt(cn)};
+      const double esSafety = std::getenv("CAMELLIA_EXPLICIT_S_ES_SAFETY") ? std::atof(std::getenv("CAMELLIA_EXPLICIT_S_ES_SAFETY")) : 1.25;
+      // accepted: a converged estimate, with the safety factor, below theta eta (eta from J - (safety e_s)^2)
+      const bool checkPassed = opt.theta > 0 && E.status == 0
+                               && esSafety * E.esEst <= opt.theta * std::sqrt(std::max(0.0, E.J - esSafety * esSafety * E.esEst * E.esEst));
+      ExplicitSchurOptions::EnergyResult Enow{J0, E.J, E.etaEst, E.esEst, esSafety * E.esEst, rn / std::sqrt(cn)};
+      Enow.esLowerBound = E.status != 0; Enow.checkPassed = checkPassed || opt.theta <= 0;
       // a correction pass that makes the residual grow (an operator that is not numerically SPD, or a failed inner
       // solve) is undone, and the passes stop: corrections must not amplify the error
       // (outer FCG minimizes the energy, not the residual: there the test is that J = eta^2 + e_s^2 decreases)
-      // (a PCG pass minimizes the energy too: judged by J, not by |r~|)
-      const bool worse = (opt.outerFCG || lastPassPCG) ? (Jprev >= 0 && !(E.J < Jprev)) : (rnPrev >= 0 && !(rn < rnPrev));
+      // Every pass is judged by J (11-28 audit 5): J = eta^2 + e_s^2 with the exact operator, so a pass that lowers J has
+      // lowered the energy error; |r~| can fall while J rises (level 2, slab 1 substep 4: |r~| 0.0060 -> 0.0058, J +7%).
+      (void)lastPassPCG;
+      const bool worse = Jprev >= 0 && !(E.J < Jprev);
       if (worse)
       {
-        std::cout << "explicit_S staged: pass " << it << (opt.outerFCG ? " raised J" : " raised |r~|/|c~|") << " (|r~|/|c~| "
-                  << rnPrev / std::sqrt(cn) << " -> " << rn / std::sqrt(cn) << "); keeping the previous iterate and stopping the passes" << std::endl;
+        std::cout << "explicit_S staged: pass " << it << " raised J (" << std::setprecision(10) << Jprev << " -> " << E.J << std::setprecision(6)
+                  << "; |r~|/|c~| " << rnPrev / std::sqrt(cn) << " -> " << rn / std::sqrt(cn) << "); keeping the previous iterate and stopping the passes" << std::endl;
         yS = yPrev;
         if (opt.energy) *opt.energy = Eprev;
         if (opt.sCache) opt.sCache->lastPasses = std::max(1, it);
@@ -2453,16 +2491,18 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
                   << std::sqrt(std::max(0.0, Jprev - E.J)) / s0 << std::endl;
       Jprev = E.J;
       if (opt.sCache) opt.sCache->lastPasses = it;   // overwritten below if another pass runs
-      if (it >= opt.refinements) break;
-      yPrev = yS;
-      // stop when the CG upper bound on e_s is below theta eta (CG ran until the bounds decided, or converged)
-      const double etaLowCG = std::sqrt(std::max(0.0, E.J - E.esHi * E.esHi));
-      const bool upperDecides = E.esHi <= opt.theta * etaLowCG;
-      const bool convergedEstimate = E.esHi <= 1.25 * E.esEst && E.esEst <= opt.theta * E.etaEst;
-      if (opt.theta > 0 && (upperDecides || convergedEstimate))
+      if (it >= opt.refinements)
       {
-        std::cout << "explicit_S staged: stop after " << it << " passes, e_s in [" << E.esEst / s0 << ", " << E.esHi / s0
-                  << "] <= theta eta = " << opt.theta * E.etaEst / s0 << " (relative to sqrt(J0))" << std::endl;
+        if (!Enow.checkPassed)
+          std::cout << "explicit_S staged: pass limit reached; keeping an iterate whose check did not pass (e_s/eta >= "
+                    << (E.etaEst > 0 ? E.esEst / E.etaEst : -1.0) << ")" << std::endl;
+        break;
+      }
+      yPrev = yS;
+      if (checkPassed)
+      {
+        std::cout << "explicit_S staged: stop after " << it << " passes, e_s ~ " << E.esEst / s0 << " (x" << esSafety << " = "
+                  << esSafety * E.esEst / s0 << ") <= theta eta = " << opt.theta * E.etaEst / s0 << " (relative to sqrt(J0))" << std::endl;
         break;
       }
       // CAMELLIA_EXPLICIT_S_PCG_PASSES=1 (with AMEn): the correction passes by full-vector PCG with the exact operator,

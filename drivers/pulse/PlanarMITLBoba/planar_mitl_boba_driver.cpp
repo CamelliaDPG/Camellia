@@ -469,7 +469,8 @@ int runSlabReplay(int argc, char **argv)
   slab.solve();
   const auto &en = slab.energy();
   std::cout << std::setprecision(6) << "replay result: |r~|/|c~| " << en.residual << " eta_rel " << slab.relativeEta() << " e_s/eta "
-            << (en.eta > 0 ? en.es / en.eta : -1.0) << " healthy " << slab.healthy() << std::endl;
+            << (en.eta > 0 ? en.es / en.eta : -1.0) << " healthy " << slab.healthy()
+            << (en.checkPassed ? " check passed" : en.esLowerBound ? " check FAILED (e_s/eta a lower bound)" : " check not passed") << std::endl;
   return 0;
 }
 } // namespace
