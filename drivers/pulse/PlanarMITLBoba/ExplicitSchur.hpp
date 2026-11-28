@@ -2330,11 +2330,13 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
     // _PCG_DELAY (10), _PCG_MAXITS (5000), _PCG_ROUND (relative TT rounding of the result, 1e-6), _PCG_COLD (zero start).
     // start: a full-vector iterate (a later pass), else the previous TT iterate (warm), else zero; thetaScale tightens
     // the stopping target (later passes)
-    auto solveFullPCG = [&](const std::vector<Eigen::VectorXd> *start, double thetaScale) {
+    // roundRel > 0: the relative TT rounding of the result (else CAMELLIA_EXPLICIT_S_PCG_ROUND or 1e-6)
+    auto solveFullPCG = [&](const std::vector<Eigen::VectorXd> *start, double thetaScale, double roundRel = -1) {
       const auto tp = clock::now();
       const int delay = std::getenv("CAMELLIA_EXPLICIT_S_PCG_DELAY") ? std::atoi(std::getenv("CAMELLIA_EXPLICIT_S_PCG_DELAY")) : 10;
       const int maxIts = std::getenv("CAMELLIA_EXPLICIT_S_PCG_MAXITS") ? std::atoi(std::getenv("CAMELLIA_EXPLICIT_S_PCG_MAXITS")) : 5000;
-      const double roundTol = std::getenv("CAMELLIA_EXPLICIT_S_PCG_ROUND") ? std::atof(std::getenv("CAMELLIA_EXPLICIT_S_PCG_ROUND")) : 1e-6;
+      const double roundTol = roundRel > 0 ? roundRel
+                            : std::getenv("CAMELLIA_EXPLICIT_S_PCG_ROUND") ? std::atof(std::getenv("CAMELLIA_EXPLICIT_S_PCG_ROUND")) : 1e-6;
       energySetup();
       std::vector<Eigen::VectorXd> y(nt), c(nt), dinv(nt);
       // CAMELLIA_EXPLICIT_S_PCG_COLD=1: start from zero even when a previous iterate is available
@@ -2411,6 +2413,8 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
     auto yVec = [&](const BlockVector &y) { std::vector<TTVector> v(nt); for (size_t a = 0; a < nt; ++a) v[a] = y(a); return v; };
     energySetup();
     double Jprev = -1, rnPrev = -1;
+    bool lastPassPCG = false;
+    const bool pcgPasses = std::getenv("CAMELLIA_EXPLICIT_S_PCG_PASSES") && std::atoi(std::getenv("CAMELLIA_EXPLICIT_S_PCG_PASSES")) != 0;
     BlockVector yPrev;
     std::vector<Eigen::VectorXd> pPrev, qPrev;   // outer FCG: the previous direction and S~ times it
     ExplicitSchurOptions::EnergyResult Eprev;
@@ -2430,7 +2434,8 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
       // a correction pass that makes the residual grow (an operator that is not numerically SPD, or a failed inner
       // solve) is undone, and the passes stop: corrections must not amplify the error
       // (outer FCG minimizes the energy, not the residual: there the test is that J = eta^2 + e_s^2 decreases)
-      const bool worse = opt.outerFCG ? (Jprev >= 0 && !(E.J < Jprev)) : (rnPrev >= 0 && !(rn < rnPrev));
+      // (a PCG pass minimizes the energy too: judged by J, not by |r~|)
+      const bool worse = (opt.outerFCG || lastPassPCG) ? (Jprev >= 0 && !(E.J < Jprev)) : (rnPrev >= 0 && !(rn < rnPrev));
       if (worse)
       {
         std::cout << "explicit_S staged: pass " << it << (opt.outerFCG ? " raised J" : " raised |r~|/|c~|") << " (|r~|/|c~| "
@@ -2460,8 +2465,23 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
                   << "] <= theta eta = " << opt.theta * E.etaEst / s0 << " (relative to sqrt(J0))" << std::endl;
         break;
       }
+      // CAMELLIA_EXPLICIT_S_PCG_PASSES=1 (with AMEn): the correction passes by full-vector PCG with the exact operator,
+      // from the current iterate, instead of AMEn on the compressed S~ (11-28: at level 2 the AMEn correction solves
+      // stalled at 40-100% of their rhs, consistent with S~'s compression error dominating small residuals).  The result
+      // is rounded to TT at the energy-aware tolerance of the AMEn passes (0.3 theta eta / sqrt(lambda_max) relative).
+      if (pcgPasses && !fullPCG)
+      {
+        double yn2 = 0; for (size_t a = 0; a < nt; ++a) yn2 += yFull[a].squaredNorm();
+        const double rrP = ritzLmax > 0 && yn2 > 0 ? std::max(1e-12, 0.3 * opt.theta * E.etaEst / std::sqrt(ritzLmax) / std::sqrt(yn2)) : 1e-6;
+        std::cout << "explicit_S pass " << it + 1 << ": full-vector PCG with the exact operator from the current iterate (target x"
+                  << std::pow(0.5, it + 1) << ", TT rounding " << rrP << ")" << std::endl;
+        yS = solveFullPCG(&yFull, std::pow(0.5, it + 1), rrP);
+        lastPassPCG = true;
+        continue;
+      }
       if (fullPCG)
       {
+        lastPassPCG = true;
         std::cout << "explicit_S pass " << it + 1 << ": full-vector PCG continued from the current iterate (target x" << std::pow(0.5, it + 1) << ")" << std::endl;
         yS = solveFullPCG(&yFull, std::pow(0.5, it + 1));
         continue;
