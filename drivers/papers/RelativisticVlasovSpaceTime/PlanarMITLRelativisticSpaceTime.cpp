@@ -1279,6 +1279,9 @@ int main(int argc, char *argv[])
                    "uses only the uniform refinements (otherwise GMG coarsens in p alone).");
     cmdp.setOption("velocityCoreWidthFactor", &velocityCoreWidthFactor, "graded velocity mesh: core element width, in units of sigma");
     cmdp.setOption("velocityCoreHalfWidthFactor", &velocityCoreHalfWidthFactor, "graded velocity mesh: half-width of the uniform core around the beam, in units of sigma");
+    int velocityBisectionsX = 0, velocityBisectionsY = 0;
+    cmdp.setOption("velocityBisectionsX", &velocityBisectionsX, "bisect every u_x cell of the velocity mesh this many times (one-direction h refinement; before numUniformRefinements)");
+    cmdp.setOption("velocityBisectionsY", &velocityBisectionsY, "bisect every u_y (u_z) cell of the velocity mesh this many times (one-direction h refinement; before numUniformRefinements)");
     cmdp.setOption("velocityGrowthRatio", &velocityGrowthRatio, "graded velocity mesh: geometric growth ratio of element widths outside the core");
 
     double x0        = 0.0;
@@ -1647,6 +1650,16 @@ int main(int argc, char *argv[])
     }
     ensureVertexAt(velocitySpaceVertices_x, 0.0);
     ensureVertexAt(velocitySpaceVertices_y, 0.0);
+    auto bisectAll = [](std::vector<double> &v, int times) {
+      for (int k = 0; k < times; ++k)
+      {
+        std::vector<double> r;
+        for (size_t i = 0; i + 1 < v.size(); ++i) { r.push_back(v[i]); r.push_back(0.5 * (v[i] + v[i + 1])); }
+        r.push_back(v.back()); v = r;
+      }
+    };
+    bisectAll(velocitySpaceVertices_x, velocityBisectionsX);
+    bisectAll(velocitySpaceVertices_y, velocityBisectionsY);
     const int vxElements = int(velocitySpaceVertices_x.size()) - 1;
     const int vyElements = int(velocitySpaceVertices_y.size()) - 1;
     
