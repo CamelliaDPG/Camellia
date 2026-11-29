@@ -11,6 +11,7 @@
 // Boundary: cathode inflow data at x = x0 for u_x > 0; free traces on t = T and on the x-face outflow parts (cathode
 // u_x < 0, anode u_x > 0); zero on the velocity-box faces (f ~ 0 there).
 #include "TensorComparison.hpp"
+#include "CoarseScore.hpp"
 
 #include <cstdint>
 #include <cstdio>
@@ -121,6 +122,7 @@ public:
   }
 
   const std::vector<Axis> &axes() const { return _axes; }
+  void setSlabOrdinal(int k) { _slabOrdinal = k; }
   /// the (x, t) quadrature points at which setFields takes the field values
   const Eigen::VectorXd &xPoints() const { return _axes[0].points; }
   const Eigen::VectorXd &tPoints() const { return _axes[1].points; }
@@ -283,6 +285,15 @@ public:
       std::cout << "tt_slab: retry with GMRES site solves, S tolerance " << ex.sTolerance << ", no passes, cold start" << std::endl;
       _retry = false;
     }
+    if (const char *sc = std::getenv("CAMELLIA_SCORE_COARSE"))
+    {
+      CoarseScore::SlabDump coarse;
+      const std::string path = std::string(sc) + "/slab" + std::to_string(_slabOrdinal) + ".bin";
+      if (_slabOrdinal >= 0 && CoarseScore::read(path, coarse))
+        CoarseScore::prolongate(coarse, _axes, _problem.p, _problem.dp, _problem.quadratureDegree, system.names, system.sizes,
+                                system.layouts, ex.scoreY, ex.scoreMask);
+      else std::cout << "tt_slab score: no coarse solution at " << path << std::endl;
+    }
     const double assembly = std::chrono::duration<double>(clock::now() - t0).count();
     auto solution = solveExplicitSchur(system, rhs, _axes, *_h, _problem.qOverM, _problem.Ex, _problem.By, ex, _norm);
     const double total = std::chrono::duration<double>(clock::now() - t0).count();
@@ -298,6 +309,24 @@ public:
       change = std::sqrt(std::max(0.0, ff - 2 * fg + gg) / ff);
     }
     _solution = solution; _solved = true; _lastChange = change;
+    if (const char *sd = std::getenv("CAMELLIA_SCORE_DUMP"))
+    {
+      CoarseScore::SlabDump dump;
+      for (size_t d = 0; d < 4; ++d) dump.vertices[d] = _axes[d].vertices;
+      for (size_t b = 1; b < system.names.size(); ++b)
+      {
+        CoarseScore::BlockDump bd; bd.name = system.names[b]; bd.normal = CoarseScore::normalOf(bd.name);
+        if (b < system.layouts.size()) { bd.exterior = system.layouts[b].exterior; bd.cellStart = system.layouts[b].cellStart; }
+        const TTVector &v = solution(b);
+        for (size_t d = 0; d < 4; ++d) bd.sizes[d] = v.sizes(d);
+        auto full = v.decompress(); auto in = full.const_view();
+        bd.values.resize(Eigen::Index(bd.sizes[0] * bd.sizes[1] * bd.sizes[2] * bd.sizes[3]));
+        for (size_t i3 = 0; i3 < bd.sizes[3]; ++i3) for (size_t i2 = 0; i2 < bd.sizes[2]; ++i2) for (size_t i1 = 0; i1 < bd.sizes[1]; ++i1) for (size_t i0 = 0; i0 < bd.sizes[0]; ++i0)
+          bd.values(Eigen::Index(i0 + bd.sizes[0] * (i1 + bd.sizes[1] * (i2 + bd.sizes[2] * i3)))) = in({i0, i1, i2, i3});
+        dump.blocks.push_back(bd);
+      }
+      CoarseScore::write(std::string(sd) + "/slab" + std::to_string(_slabOrdinal) + ".bin", dump);
+    }
     _reusedS = _sCache && _sCache->fBuild > 0;
     if (_sCache && _sCache->fBuild == 0) { _sCache->fieldE = _E; _sCache->fieldB = _B; }   // the fields the f pairs were built with
     std::cout << "tt_slab solve: fields rank " << _fieldRanks[0] << "," << _fieldRanks[1] << " inflow n " << _inflowDensity
@@ -387,5 +416,6 @@ private:
   bool _haveGram = false;
   double _amenTolerance = 0, _roundingTolerance = 0;
   std::vector<std::string> _names;
+  int _slabOrdinal = -1;
 };
 } // namespace PlanarMITLBoba

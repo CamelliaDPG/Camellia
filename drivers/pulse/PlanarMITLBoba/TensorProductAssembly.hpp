@@ -73,6 +73,7 @@ struct Axis
   Eigen::VectorXd lowerEnd;   // test basis values at the lower end of the axis (left end of cell 0), length cells * nb
   bool upperFaceFree = false; // faces has a last column for the upper exterior face (an outflow face, e.g. t = T)
   Camellia::BasisPtr fieldBasis;  // the 1D field (L2) basis, for evaluation at arbitrary points (fieldValuesAt)
+  Camellia::BasisPtr traceBasis;  // the 1D trace basis (tangential directions of the trace blocks; traceValuesAt)
 
   Axis(const std::vector<double> &mesh, int p, int dp, int quadratureDegree) : vertices(mesh)
   {
@@ -130,6 +131,7 @@ struct Axis
     field = evaluate(f, false);
     fieldBasis = f;
     trace = evaluate(j, false);
+    traceBasis = j;
     Kokkos::DynRankView<double, Camellia::DeviceType> endpointStorage("MITL endpoints", 2, 1);
     Intrepid2::TensorPoints<double, Camellia::DeviceType> endpoints(endpointStorage);
     endpoints(0, 0) = -1.0;
@@ -167,8 +169,12 @@ struct Axis
 
   /// Field basis values at physical points x (each inside [vertices.front(), vertices.back()]): (points x cells * nb),
   /// columns as in `field` (cell-major); a point on an interior vertex is taken in the cell to its left.
-  Eigen::MatrixXd fieldValuesAt(const Eigen::VectorXd &x) const
+  Eigen::MatrixXd fieldValuesAt(const Eigen::VectorXd &x) const { return basisValuesAt(fieldBasis, x); }
+  /// The same for the trace basis (columns as in `trace`).
+  Eigen::MatrixXd traceValuesAt(const Eigen::VectorXd &x) const { return basisValuesAt(traceBasis, x); }
+  Eigen::MatrixXd basisValuesAt(const Camellia::BasisPtr &basis, const Eigen::VectorXd &x) const
   {
+    const auto &fieldBasis = basis;
     const int cells = int(vertices.size()) - 1, nb = fieldBasis->getCardinality();
     Eigen::MatrixXd out = Eigen::MatrixXd::Zero(x.size(), cells * nb);
     Kokkos::DynRankView<double, Camellia::DeviceType> refStorage("MITL point", 1, 1);

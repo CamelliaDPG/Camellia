@@ -290,6 +290,7 @@ makeTensorVlasovBackend(std::shared_ptr<TensorVlasovBackendState> state)
         slab.dump(dir, Ex, By, meta.str());
       }
     }
+    slab.setSlabOrdinal(state->slabOrdinal);
     double change = slab.solve();
     // guard: a failed solve must not reach Maxwell -- residual above that of zero, non-finite eta, or eta_rel more than
     // 3x this slab's best sound value (or the previous slab's last)
