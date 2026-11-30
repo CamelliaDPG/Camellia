@@ -123,6 +123,54 @@ public:
 
   const std::vector<Axis> &axes() const { return _axes; }
   void setSlabOrdinal(int k) { _slabOrdinal = k; }
+  /// make this slab's fields the global profile again (after another slab's solve set its own)
+  void activateFields() { fieldProfile() = _fields; }
+  /// the solution as a CoarseScore dump (axes' vertices, every trial block as a full unscaled vector)
+  CoarseScore::SlabDump scoreDump() const
+  {
+    CoarseScore::SlabDump dump;
+    for (size_t d = 0; d < 4; ++d) dump.vertices[d] = _axes[d].vertices;
+    for (size_t b = 1; b < _names.size(); ++b)
+    {
+      CoarseScore::BlockDump bd; bd.name = _names[b]; bd.normal = CoarseScore::normalOf(bd.name);
+      if (b < _layouts.size()) { bd.exterior = _layouts[b].exterior; bd.cellStart = _layouts[b].cellStart; }
+      const TTVector &v = _solution(b);
+      for (size_t d = 0; d < 4; ++d) bd.sizes[d] = v.sizes(d);
+      auto full = v.decompress(); auto in = full.const_view();
+      bd.values.resize(Eigen::Index(bd.sizes[0] * bd.sizes[1] * bd.sizes[2] * bd.sizes[3]));
+      for (size_t i3 = 0; i3 < bd.sizes[3]; ++i3) for (size_t i2 = 0; i2 < bd.sizes[2]; ++i2) for (size_t i1 = 0; i1 < bd.sizes[1]; ++i1) for (size_t i0 = 0; i0 < bd.sizes[0]; ++i0)
+        bd.values(Eigen::Index(i0 + bd.sizes[0] * (i1 + bd.sizes[1] * (i2 + bd.sizes[2] * i3)))) = in({i0, i1, i2, i3});
+      dump.blocks.push_back(bd);
+    }
+    return dump;
+  }
+  /// score this slab's next solve against a coarse solution held in memory (frozen-data scoring)
+  void setScoreCoarse(const CoarseScore::SlabDump &d) { _scoreCoarse = std::make_shared<CoarseScore::SlabDump>(d); }
+  /// the t = t_n trace of a previous slab whose (x, u_x, u_z) mesh is coarser (nested): prolongated onto this slab's
+  /// trace bases, then as setInitialTrace
+  void setInitialTraceProlongated(const TensorVlasovSlab &previous)
+  {
+    const TTVector &ft = previous.finalTrace();
+    std::array<size_t, 4> n; for (size_t d = 0; d < 4; ++d) n[d] = ft.sizes(d);
+    auto full = ft.decompress(); auto in = full.const_view();
+    Eigen::VectorXd v(Eigen::Index(n[0] * n[1] * n[2] * n[3]));
+    for (size_t i3 = 0; i3 < n[3]; ++i3) for (size_t i2 = 0; i2 < n[2]; ++i2) for (size_t i1 = 0; i1 < n[1]; ++i1) for (size_t i0 = 0; i0 < n[0]; ++i0)
+      v(Eigen::Index(i0 + n[0] * (i1 + n[1] * (i2 + n[2] * i3)))) = in({i0, i1, i2, i3});
+    for (size_t d : {size_t(0), size_t(2), size_t(3)})
+    {
+      if (previous.axes()[d].vertices == _axes[d].vertices) continue;
+      const Axis &C = previous.axes()[d], &F = _axes[d];
+      const Eigen::MatrixXd M = F.trace.transpose() * F.weights.asDiagonal() * F.trace;
+      const Eigen::MatrixXd P = M.ldlt().solve(F.trace.transpose() * F.weights.asDiagonal() * C.traceValuesAt(F.points));
+      v = CoarseScore::applyMode(v, n, d, P);
+    }
+    Sizes nn; for (size_t d = 0; d < 4; ++d) nn[d] = n[d];
+    host_tensor<4> t(nn); auto out = t.view();
+    for (size_t i3 = 0; i3 < n[3]; ++i3) for (size_t i2 = 0; i2 < n[2]; ++i2) for (size_t i1 = 0; i1 < n[1]; ++i1) for (size_t i0 = 0; i0 < n[0]; ++i0)
+      out({i0, i1, i2, i3}) = v(Eigen::Index(i0 + n[0] * (i1 + n[1] * (i2 + n[2] * i3))));
+    TTVector r(nn); r.svd_tolerance_relative = 1e-12; r.svd_tolerance_absolute = 0.0; r.compress(t);
+    setInitialTrace(r, previous.finalFace());
+  }
   /// the (x, t) quadrature points at which setFields takes the field values
   const Eigen::VectorXd &xPoints() const { return _axes[0].points; }
   const Eigen::VectorXd &tPoints() const { return _axes[1].points; }
@@ -285,13 +333,16 @@ public:
       std::cout << "tt_slab: retry with GMRES site solves, S tolerance " << ex.sTolerance << ", no passes, cold start" << std::endl;
       _retry = false;
     }
-    if (const char *sc = std::getenv("CAMELLIA_SCORE_COARSE"))
+    const char *sc = std::getenv("CAMELLIA_SCORE_COARSE");
+    if (sc || _scoreCoarse)
     {
       CoarseScore::SlabDump coarse;
-      const std::string path = std::string(sc) + "/slab" + std::to_string(_slabOrdinal) + ".bin";
-      if (_slabOrdinal >= 0 && CoarseScore::read(path, coarse))
+      CoarseScore::Flow scoreFlow{_problem.qOverM, _problem.Ex, _problem.By, _problem.c, _h.get()};
+      const std::string path = sc ? std::string(sc) + "/slab" + std::to_string(_slabOrdinal) + ".bin" : std::string("(in memory)");
+      if (_scoreCoarse) coarse = *_scoreCoarse;
+      if (_scoreCoarse || (_slabOrdinal >= 0 && CoarseScore::read(path, coarse)))
         CoarseScore::prolongate(coarse, _axes, _problem.p, _problem.dp, _problem.quadratureDegree, system.names, system.sizes,
-                                system.layouts, ex.scoreY, ex.scoreMask, _h.get());
+                                system.layouts, ex.scoreY, ex.scoreMask, _h.get(), &scoreFlow);
       else std::cout << "tt_slab score: no coarse solution at " << path << std::endl;
     }
     const double assembly = std::chrono::duration<double>(clock::now() - t0).count();
@@ -309,24 +360,9 @@ public:
       change = std::sqrt(std::max(0.0, ff - 2 * fg + gg) / ff);
     }
     _solution = solution; _solved = true; _lastChange = change;
+    _layouts = system.layouts;
     if (const char *sd = std::getenv("CAMELLIA_SCORE_DUMP"))
-    {
-      CoarseScore::SlabDump dump;
-      for (size_t d = 0; d < 4; ++d) dump.vertices[d] = _axes[d].vertices;
-      for (size_t b = 1; b < system.names.size(); ++b)
-      {
-        CoarseScore::BlockDump bd; bd.name = system.names[b]; bd.normal = CoarseScore::normalOf(bd.name);
-        if (b < system.layouts.size()) { bd.exterior = system.layouts[b].exterior; bd.cellStart = system.layouts[b].cellStart; }
-        const TTVector &v = solution(b);
-        for (size_t d = 0; d < 4; ++d) bd.sizes[d] = v.sizes(d);
-        auto full = v.decompress(); auto in = full.const_view();
-        bd.values.resize(Eigen::Index(bd.sizes[0] * bd.sizes[1] * bd.sizes[2] * bd.sizes[3]));
-        for (size_t i3 = 0; i3 < bd.sizes[3]; ++i3) for (size_t i2 = 0; i2 < bd.sizes[2]; ++i2) for (size_t i1 = 0; i1 < bd.sizes[1]; ++i1) for (size_t i0 = 0; i0 < bd.sizes[0]; ++i0)
-          bd.values(Eigen::Index(i0 + bd.sizes[0] * (i1 + bd.sizes[1] * (i2 + bd.sizes[2] * i3)))) = in({i0, i1, i2, i3});
-        dump.blocks.push_back(bd);
-      }
-      CoarseScore::write(std::string(sd) + "/slab" + std::to_string(_slabOrdinal) + ".bin", dump);
-    }
+      CoarseScore::write(std::string(sd) + "/slab" + std::to_string(_slabOrdinal) + ".bin", scoreDump());
     _reusedS = _sCache && _sCache->fBuild > 0;
     if (_sCache && _sCache->fBuild == 0) { _sCache->fieldE = _E; _sCache->fieldB = _B; }   // the fields the f pairs were built with
     std::cout << "tt_slab solve: fields rank " << _fieldRanks[0] << "," << _fieldRanks[1] << " inflow n " << _inflowDensity
@@ -417,5 +453,7 @@ private:
   double _amenTolerance = 0, _roundingTolerance = 0;
   std::vector<std::string> _names;
   int _slabOrdinal = -1;
+  std::vector<BlockLayout> _layouts;
+  std::shared_ptr<CoarseScore::SlabDump> _scoreCoarse;
 };
 } // namespace PlanarMITLBoba

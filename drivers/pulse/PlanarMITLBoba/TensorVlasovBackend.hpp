@@ -22,6 +22,7 @@ namespace PlanarMITLBoba
 {
 struct TensorVlasovBackendState
 {
+  std::unique_ptr<TensorVlasovSlab> previousSlab;   // the previous slab (CAMELLIA_SCORE_FROZEN: its final trace)
   PlanarMITL::ComparisonProblem problem;   // TT settings; c, qOverM, inflow shape set by the driver
   std::function<double()> inflowDensity;   // the cathode Maxwellian's density for the current substep
   double fieldTolerance = 1e-10;           // relative SVD tolerance of the sampled (x, t) fields
@@ -159,6 +160,7 @@ makeTensorVlasovBackend(std::shared_ptr<TensorVlasovBackendState> state)
       if (state->lastEtaRel > 0) state->etaRef = state->lastEtaRel;
       state->lastEtaRel = -1;
       state->lastEsRel = -1; state->lastAmenTol = -1;
+      state->previousSlab = std::move(state->slab);   // kept for the frozen-data score (its final trace)
       state->slab = std::move(next);
       state->slabT0 = form.t0();
       ++state->slabOrdinal;
@@ -175,9 +177,11 @@ makeTensorVlasovBackend(std::shared_ptr<TensorVlasovBackendState> state)
     auto solution = form.configurationSpaceSolution();
     FunctionPtr E = Function::solution(maxwell->E_fieldVar(0), solution);
     FunctionPtr B = Function::solution(maxwell->B_fieldVar(1), solution);
-    const auto &xp = slab.xPoints(), &tp = slab.tPoints();
-    Eigen::MatrixXd Ex = Eigen::MatrixXd::Constant(xp.size(), tp.size(), std::nan("")), By = Ex;
     int fallbackCells = 0;
+    // E_x, B_y at a slab's (x, t) quadrature grid (also for the refined slabs of CAMELLIA_SCORE_FROZEN)
+    auto sampleFields = [&](const TensorVlasovSlab &target, Eigen::MatrixXd &Ex, Eigen::MatrixXd &By) {
+    const auto &xp = target.xPoints(), &tp = target.tPoints();
+    Ex = Eigen::MatrixXd::Constant(xp.size(), tp.size(), std::nan("")); By = Ex;
     for (auto cellID : configurationMesh->cellIDsInPartition())
     {
       const auto nodes = configurationMesh->physicalCellNodesForCell(cellID);
@@ -227,6 +231,9 @@ makeTensorVlasovBackend(std::shared_ptr<TensorVlasovBackendState> state)
       }
     }
     if (!Ex.allFinite() || !By.allFinite()) throw std::runtime_error("TT Vlasov backend: a TT (x, t) point lies in no configuration cell");
+    };
+    Eigen::MatrixXd Ex, By;
+    sampleFields(slab, Ex, By);
     const double sampleSeconds = since(tSample);
     slab.setFields(Ex, By, state->fieldTolerance);
     slab.setInflowDensity(state->inflowDensity());
@@ -321,6 +328,34 @@ makeTensorVlasovBackend(std::shared_ptr<TensorVlasovBackendState> state)
           throw std::runtime_error("TT Vlasov backend: the solve failed twice (slab " + std::to_string(state->slabOrdinal) + ", substep "
                                    + std::to_string(substep + 1) + "); stopping rather than passing a bad f to Maxwell");
       }
+    }
+    // CAMELLIA_SCORE_FROZEN=1 (banded-refinement study, audit 3): with this substep's data frozen -- fields, emission,
+    // incoming trace -- solve the slab once on each one-direction refinement (all cells of x, t, u_x or u_z bisected) and
+    // score it against this solution (CoarseScore: rho = 1 - J_fine(u_fine) / J_fine(P u_coarse)).  Linear solves only;
+    // nothing feeds back.  The log line before each score names the direction.
+    if (const char *fz = std::getenv("CAMELLIA_SCORE_FROZEN"); fz && std::atoi(fz) != 0)
+    {
+      const auto coarseDump = slab.scoreDump();
+      const char *names[4] = {"x", "t", "u_x", "u_z"};
+      for (size_t d = 0; d < 4; ++d)
+      {
+        std::array<std::vector<double>, 4> verts;
+        for (size_t k = 0; k < 4; ++k) verts[k] = slab.axes()[k].vertices;
+        std::vector<double> r;
+        for (size_t i = 0; i + 1 < verts[d].size(); ++i) { r.push_back(verts[d][i]); r.push_back(0.5 * (verts[d][i] + verts[d][i + 1])); }
+        r.push_back(verts[d].back()); verts[d] = r;
+        std::vector<std::vector<double>> vv(verts.begin(), verts.end());
+        TensorVlasovSlab fine(state->problem, vv);
+        if (state->previousSlab && state->previousSlab->solved()) fine.setInitialTraceProlongated(*state->previousSlab);
+        Eigen::MatrixXd Ef, Bf; sampleFields(fine, Ef, Bf);
+        fine.setFields(Ef, Bf, state->fieldTolerance);
+        fine.setInflowDensity(state->inflowDensity());
+        fine.setScoreCoarse(coarseDump);
+        fine.setSlabOrdinal(state->slabOrdinal);
+        std::cout << "TT Vlasov backend: frozen score, slab " << state->slabOrdinal << " substep " << substep + 1 << ", refined in " << names[d] << std::endl;
+        fine.solve();
+      }
+      slab.activateFields();
     }
     state->lastChange = change;
     const double etaRel = slab.relativeEta();

@@ -172,6 +172,70 @@ inline Eigen::VectorXd applyMode(const Eigen::VectorXd &v, std::array<size_t, 4>
 /// onto the fine trace basis in the tangential directions (exact for t, where beta . n = 1; for x, beta . n =
 /// u_x / gamma through the Lorentz-factor SVD, sum_k (u_x l_k(u_x)) r_k(u_z)).  Returns the fine trace block's full
 /// vector with values on the new-face dofs only.  Velocity normals (the acceleration, field-dependent): not available.
+/// What beta needs beyond the axes: q/m, the field amplitudes (times fieldProfile()'s (x, t) profiles), c (for gamma),
+/// and the Lorentz-factor SVD of 1/gamma on the fine (u_x, u_z) quadrature points.
+struct Flow { double qOverM = 0, Ex = 0, By = 0, c = 1; const LorentzFactors *h = nullptr; };
+
+/// Velocity-normal new faces (beta . n = the acceleration, as the transport terms of TensorProductAssembly):
+///   u_x faces: beta_ux = q/m [Ex E(x, t) - By B(x, t) u_z / gamma],   u_z faces: beta_uz = q/m By B(x, t) u_x / gamma,
+/// E, B the (x, t) profiles (fieldProfile(), separable terms r), gamma evaluated at the face's own u coordinate, so each
+/// new face gets its own (u_z or u_x) weight.  Projected onto the fine trace basis tangentially.
+inline bool fieldDefinedVelocityFaces(const BlockDump &cf, const std::vector<Axis> &coarseAxes, const std::vector<Axis> &fineAxes,
+                                      const Flow &flow, int normal, const std::array<std::vector<char>, 4> &newFaces,
+                                      const std::array<size_t, 4> &nF, Eigen::VectorXd &out)
+{
+  if (normal != 2 && normal != 3) return false;
+  const size_t nd = size_t(normal), other = nd == 2 ? 3 : 2;
+  const auto &profile = fieldProfile();
+  auto tangential = [&](size_t d, const Eigen::VectorXd &w) {
+    const Axis &F = fineAxes[d];
+    const Eigen::MatrixXd C = coarseAxes[d].fieldValuesAt(F.points);
+    const Eigen::MatrixXd M = F.trace.transpose() * F.weights.asDiagonal() * F.trace;
+    return Eigen::MatrixXd(M.ldlt().solve(F.trace.transpose() * (F.weights.array() * w.array()).matrix().asDiagonal() * C));
+  };
+  auto prof = [&](int field, size_t axis, int r) -> Eigen::VectorXd {
+    if (profile.varying()) return profile.values(fineAxes[axis].points, field, int(axis), r);
+    return Eigen::VectorXd::Ones(fineAxes[axis].points.size());
+  };
+  auto rankOf = [&](int field) { return profile.varying() ? profile.rank(field) : 1; };
+  out = Eigen::VectorXd::Zero(Eigen::Index(nF[0] * nF[1] * nF[2] * nF[3]));
+  const Eigen::VectorXd &up = fineAxes[other].points;
+  for (size_t j = 0; j < nF[nd]; ++j)
+  {
+    if (!newFaces[nd][j]) continue;
+    const double uf = fineAxes[nd].vertices[j + 1];
+    Eigen::MatrixXd Pn = Eigen::MatrixXd::Zero(Eigen::Index(nF[nd]), Eigen::Index(cf.sizes[nd]));
+    { Eigen::VectorXd pt(1); pt(0) = uf; Pn.row(Eigen::Index(j)) = coarseAxes[nd].fieldValuesAt(pt).row(0); }
+    // terms: (coefficient, field, weight over the other velocity direction)
+    struct Term { double coef; int field; Eigen::VectorXd w; };
+    std::vector<Term> terms;
+    Eigen::VectorXd ig(up.size());
+    for (Eigen::Index i = 0; i < up.size(); ++i) ig(i) = nd == 2 ? PlanarMITL::inverseGamma(uf, up(i), flow.c) : PlanarMITL::inverseGamma(up(i), uf, flow.c);
+    if (nd == 2)
+    {
+      if (flow.Ex != 0.0) terms.push_back({flow.qOverM * flow.Ex, 0, Eigen::VectorXd::Ones(up.size())});
+      if (flow.By != 0.0) terms.push_back({-flow.qOverM * flow.By, 1, Eigen::VectorXd(up.array() * ig.array())});
+    }
+    else if (flow.By != 0.0) terms.push_back({flow.qOverM * flow.By, 1, Eigen::VectorXd(up.array() * ig.array())});
+    for (const auto &T : terms)
+      for (int r = 0; r < rankOf(T.field); ++r)
+      {
+        std::array<size_t, 4> n = cf.sizes;
+        Eigen::VectorXd v = cf.values;
+        for (size_t d = 0; d < 4; ++d)
+        {
+          Eigen::MatrixXd P;
+          if (d == nd) P = Pn;
+          else if (d == other) P = tangential(d, T.w);
+          else P = tangential(d, prof(T.field, d, r));
+          v = applyMode(v, n, d, P);
+        }
+        out += T.coef * v;
+      }
+  }
+  return true;
+}
+
 inline bool fieldDefinedNewFaces(const BlockDump &cf, const std::vector<Axis> &coarseAxes, const std::vector<Axis> &fineAxes,
                                  const LorentzFactors *h, int normal, const std::array<std::vector<char>, 4> &newFaces,
                                  const std::array<size_t, 4> &nF, Eigen::VectorXd &out)
@@ -226,7 +290,8 @@ inline bool fieldDefinedNewFaces(const BlockDump &cf, const std::vector<Axis> &c
 /// normals), minimized otherwise; "min": all new-face traces minimized.
 inline void prolongate(const SlabDump &coarse, const std::vector<Axis> &fineAxes, int p, int dp, int quadratureDegree,
                        const std::vector<std::string> &names, const std::vector<Sizes> &sizes, const std::vector<BlockLayout> &layouts,
-                       std::vector<Eigen::VectorXd> &out, std::vector<Eigen::VectorXd> &mask, const LorentzFactors *h = nullptr)
+                       std::vector<Eigen::VectorXd> &out, std::vector<Eigen::VectorXd> &mask, const LorentzFactors *h = nullptr,
+                       const Flow *flow = nullptr)
 {
   const char *tr = std::getenv("CAMELLIA_SCORE_TRACES");
   const bool fieldTraces = !(tr && std::string(tr) == "min");
@@ -260,7 +325,8 @@ inline void prolongate(const SlabDump &coarse, const std::vector<Axis> &fineAxes
     if (anyNew && fieldTraces && coarseF && layout.exterior == 0)
     {
       Eigen::VectorXd nf;
-      if (fieldDefinedNewFaces(*coarseF, coarseAxes, fineAxes, h, normal, newFaces, nF, nf))
+      if (fieldDefinedNewFaces(*coarseF, coarseAxes, fineAxes, h, normal, newFaces, nF, nf)
+          || (flow && fieldDefinedVelocityFaces(*coarseF, coarseAxes, fineAxes, *flow, normal, newFaces, nF, nf)))
       {
         // CAMELLIA_SCORE_TRACE_SIGN=-1: flip the field-defined traces (audit 3: sign test; J must rise far above J_min)
         if (const char *sg = std::getenv("CAMELLIA_SCORE_TRACE_SIGN")) nf *= std::atof(sg);
