@@ -609,7 +609,7 @@ void TFunction<Scalar>::values(typename Camellia::FieldContainer<Scalar>::Device
                               (functionRank==1) ? values(cellOrdinal,expandedPointOrdinal, d1) :
                                                   values(cellOrdinal,expandedPointOrdinal, d1, d2);
           
-          view_value = *data_entry;
+          assignValue<Scalar>(view_value, modType, *data_entry); // honor ADD, MULTIPLY, etc., as the equal-rank branch does
         }
       }
     });

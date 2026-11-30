@@ -8,11 +8,14 @@
 //  Created by Nate Roberts on 2/20/15.
 //
 //
+#include <functional>
+
 #include "Teuchos_UnitTestHarness.hpp"
 
 #include "BasisCache.h"
 #include <CamelliaCellTools.h>
 #include "CellTopology.h"
+#include "ExtrudedMeshTopology.h"
 #include "Function.h"
 #include "MeshFactory.h"
 #include "MPIWrapper.h"
@@ -565,6 +568,91 @@ void testSpaceTimeNormal(CellTopoPtr spaceTopo, Teuchos::FancyOStream &out, bool
     
   }
   
+// A Function that implements only the host FieldContainer path, as many driver-defined Functions do;
+// its device-view values() go through the base-class fallback.  Value: a * (coordinate d) + b.
+class HostOnlyAffineCoordinateFunction : public TFunction<double>
+{
+  int _d;
+  double _a, _b;
+public:
+  HostOnlyAffineCoordinateFunction(int d, double a, double b) : TFunction<double>("HostOnlyAffineCoordinateFunction"), _d(d), _a(a), _b(b) {}
+  void values(Camellia::FieldContainer<double> &values, BasisCachePtr basisCache) override
+  {
+    const auto & points = basisCache->getPhysicalCubaturePointsFC();
+    for (int cellOrdinal=0; cellOrdinal<values.dimension(0); cellOrdinal++)
+    {
+      for (int pointOrdinal=0; pointOrdinal<values.dimension(1); pointOrdinal++)
+      {
+        values(cellOrdinal,pointOrdinal) = _a * points(cellOrdinal,pointOrdinal,_d) + _b;
+      }
+    }
+  }
+};
+
+TEUCHOS_UNIT_TEST( Function, HostOnlyFunctionsCombineOnTensorPoints )
+{
+  // On phase-space (extruded) meshes the BasisCache points are tensor-structured, so the base-class device-view
+  // fallback evaluates a host-only Function into higher-rank Data and reshapes it into the flat view.  That
+  // reshaping must honor the ValueModificationType: SumFunction evaluates f1 with ASSIGN and then f2 with ADD,
+  // so an overwrite there returns f2 alone (e.g., a two-stream initial condition loses one of its beams).
+  auto physicalMeshTopo = MeshFactory::intervalMeshTopology(0.0, 1.0, 2);
+  auto meshTopo = Teuchos::rcp(new ExtrudedMeshTopology(physicalMeshTopo, {-1.0}, {2.0}, {2})); // (x,v)
+
+  VarFactoryPtr vf = VarFactory::varFactory();
+  vf->fieldVar("u");
+  vf->testVar("q", HGRAD);
+  BFPtr bf = BF::bf(vf);
+
+  const int polyOrder = 2;
+  const int delta_k   = 1;
+  std::vector<int> H1Order(2, polyOrder + 1);
+  const bool allowPruning = false;
+  MeshPtr mesh = MeshFactory::minRuleMesh(meshTopo, bf, H1Order, delta_k, MPIWrapper::TeuchosCommWorld(), allowPruning);
+
+  FunctionPtr f1 = Teuchos::rcp(new HostOnlyAffineCoordinateFunction(0,  2.0, 1.0)); // 2x + 1, in [1,3]
+  FunctionPtr f2 = Teuchos::rcp(new HostOnlyAffineCoordinateFunction(1, -1.0, 3.0)); // 3 - v, in [2,4]
+
+  const std::vector<std::pair<std::string, FunctionPtr>> combinations {
+    {"f1 + f2", f1 + f2}, {"f1 - f2", f1 - f2}, {"f1 * f2", f1 * f2}, {"f1 / f2", f1 / f2}};
+  const std::vector<std::function<double(double,double)>> expectedOps {
+    [](double a, double b) { return a + b; }, [](double a, double b) { return a - b; },
+    [](double a, double b) { return a * b; }, [](double a, double b) { return a / b; }};
+
+  const double tol = 1e-14;
+  for (const auto & cellID : mesh->cellIDsInPartition())
+  {
+    BasisCachePtr basisCache = BasisCache::basisCacheForCell(mesh, cellID);
+
+    // the point of the test: values Data must have more point dimensions than the flat (C,P) view
+    auto f1Data = f1->checkoutValuesData(basisCache);
+    TEST_COMPARE(f1Data.rank(), >, 2);
+    f1->checkinValuesData(f1Data);
+
+    const int numPoints = basisCache->getPhysicalCubaturePoints().extent_int(1);
+    Camellia::FieldContainer<double> f1Values(1,numPoints), f2Values(1,numPoints);
+    f1->values(f1Values, basisCache);
+    f2->values(f2Values, basisCache);
+
+    for (int combo=0; combo<int(combinations.size()); combo++)
+    {
+      Camellia::FieldContainer<double> actual(1,numPoints);
+      auto actualView = actual.checkoutDeviceView(false);
+      combinations[combo].second->values(actualView, ValueModificationType::ASSIGN, basisCache);
+      actual.checkinDeviceView(true);
+      for (int pointOrdinal=0; pointOrdinal<numPoints; pointOrdinal++)
+      {
+        const double expected = expectedOps[combo](f1Values(0,pointOrdinal), f2Values(0,pointOrdinal));
+        if (std::abs(actual(0,pointOrdinal) - expected) > tol * std::abs(expected))
+        {
+          out << combinations[combo].first << ", cell " << cellID << ", point " << pointOrdinal << ": expected " << expected
+              << ", got " << actual(0,pointOrdinal) << std::endl;
+          success = false;
+        }
+      }
+    }
+  }
+}
+
 TEUCHOS_UNIT_TEST( Function, MinAndMaxFunctions )
 {
   FunctionPtr one = Function::constant(1);
