@@ -148,6 +148,9 @@ public:
   void setScoreCoarse(const CoarseScore::SlabDump &d) { _scoreCoarse = std::make_shared<CoarseScore::SlabDump>(d); }
   /// further candidates (label, solution on a coarser nested mesh) scored on this mesh after the next solve
   void addScoreCandidate(const std::string &label, const CoarseScore::SlabDump &d) { _scoreExtra.push_back({label, d}); }
+  void clearScoreCandidates() { _scoreExtra.clear(); }
+  /// the next solve only scores (the current iterate is the solution); one-shot
+  void setScoreOnlyNext() { _scoreOnlyNext = true; }
   /// the t = t_n trace of a previous slab whose (x, u_x, u_z) mesh is coarser (nested): prolongated onto this slab's
   /// trace bases, then as setInitialTrace
   void setInitialTraceProlongated(const TensorVlasovSlab &previous)
@@ -356,6 +359,7 @@ public:
       }
       else std::cout << "tt_slab score: no coarse solution at " << path << std::endl;
     }
+    if (_scoreOnlyNext) { ex.scoreOnly = true; _scoreOnlyNext = false; }
     const double assembly = std::chrono::duration<double>(clock::now() - t0).count();
     auto solution = solveExplicitSchur(system, rhs, _axes, *_h, _problem.qOverM, _problem.Ex, _problem.By, ex, _norm);
     const double total = std::chrono::duration<double>(clock::now() - t0).count();
@@ -467,5 +471,6 @@ private:
   std::vector<BlockLayout> _layouts;
   std::shared_ptr<CoarseScore::SlabDump> _scoreCoarse;
   std::vector<std::pair<std::string, CoarseScore::SlabDump>> _scoreExtra;
+  bool _scoreOnlyNext = false;
 };
 } // namespace PlanarMITLBoba

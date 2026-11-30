@@ -362,6 +362,42 @@ makeTensorVlasovBackend(std::shared_ptr<TensorVlasovBackendState> state)
         std::cout << "TT Vlasov backend: frozen score, slab " << state->slabOrdinal << " substep " << substep + 1 << ", refined in " << names[d] << std::endl;
         fine.solve();
         if (d < 4) trialDumps.push_back(fine.scoreDump());
+        else
+        {
+          // Experiment B (audit 3): the union solution restricted to each one-direction mesh (refined in d only), scored
+          // on the union mesh like the one-direction solutions above; no further solves
+          const auto unionDump = fine.scoreDump();
+          fine.clearScoreCandidates();
+          for (size_t k = 0; k < 4; ++k)
+          {
+            std::array<std::vector<double>, 4> cv;
+            for (size_t m = 0; m < 4; ++m) cv[m] = m == k ? bisect(slab.axes()[m].vertices) : slab.axes()[m].vertices;
+            fine.addScoreCandidate(std::string("B:") + names[k],
+                                   CoarseScore::restrict(unionDump, fine.axes(), cv, state->problem.p, state->problem.dp, state->problem.quadratureDegree));
+          }
+          // control: restricted all the way to the coarse mesh (its J against the coarse solution's own J(P u_coarse))
+          {
+            std::array<std::vector<double>, 4> cv;
+            for (size_t m = 0; m < 4; ++m) cv[m] = slab.axes()[m].vertices;
+            fine.addScoreCandidate("B:coarse", CoarseScore::restrict(unionDump, fine.axes(), cv, state->problem.p, state->problem.dp, state->problem.quadratureDegree));
+            // round trip: the coarse solution prolongated to the union mesh and restricted back must be the coarse solution
+            // (J equal to J(P u_coarse) to round-off): a check of restrict against prolongate
+            std::vector<std::string> nm{""}; std::vector<Sizes> sz{Sizes{}}; std::vector<BlockLayout> ly{BlockLayout{}};
+            for (const auto &b : unionDump.blocks)
+            {
+              nm.push_back(b.name); Sizes z; for (size_t m = 0; m < 4; ++m) z[m] = b.sizes[m]; sz.push_back(z);
+              BlockLayout l; l.exterior = b.exterior; l.cellStart = b.cellStart; ly.push_back(l);
+            }
+            std::vector<Eigen::VectorXd> pv, pm;
+            CoarseScore::prolongate(coarseDump, fine.axes(), state->problem.p, state->problem.dp, state->problem.quadratureDegree, nm, sz, ly, pv, pm);
+            CoarseScore::SlabDump pd = unionDump;
+            for (size_t b = 0; b < pd.blocks.size(); ++b) pd.blocks[b].values = pv[b];
+            fine.addScoreCandidate("B:roundtrip-check", CoarseScore::restrict(pd, fine.axes(), cv, state->problem.p, state->problem.dp, state->problem.quadratureDegree));
+          }
+          std::cout << "TT Vlasov backend: frozen score, slab " << state->slabOrdinal << " substep " << substep + 1 << ", union solution restricted per direction (Experiment B)" << std::endl;
+          fine.setScoreOnlyNext();
+          fine.solve();
+        }
       }
       slab.activateFields();
     }

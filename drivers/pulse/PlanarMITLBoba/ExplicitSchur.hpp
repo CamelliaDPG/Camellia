@@ -130,6 +130,8 @@ struct ExplicitSchurOptions
   // solution, new-face mask; each reports J and rho = 1 - J(P u)/J(P u_coarse) against the scoreY candidate
   struct ScoreCandidate { std::string label; std::vector<Eigen::VectorXd> y, mask; };
   std::vector<ScoreCandidate> scoreExtra;
+  // score only: no solve -- the warm-start iterate is taken as the solution and only the scores are computed
+  bool scoreOnly = false;
   // S~ reuse (in): max over E_x, B_y of the relative L2 change of the sampled fields since the cached f pairs were built
   // (-1: unknown).  B's f block is linear in the fields, so this measures directly what the cached pairs miss; unlike
   // previousChange it is available at a slab's first substeps (whose f change is 1 by convention).
@@ -2442,7 +2444,8 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
       std::cout << std::endl;
       return out;
     };
-    BlockVector yS = fullPCG ? solveFullPCG(nullptr, 1.0)
+    BlockVector yS = (opt.scoreOnly && opt.iterate && opt.iterate->block_size == nt) ? *opt.iterate
+                   : fullPCG ? solveFullPCG(nullptr, 1.0)
                    : anySplit ? solveSplitAxes(sysS, rhsS, axes, opt.split, 1e-14, opt.amen, false)
                               : DpgBoba::solveAmen(sysS.matrix, rhsS, amenOpt, std::function<double(const BlockVector &)>(residualS),
                                                    packedMode ? &packedS : nullptr,
@@ -2457,7 +2460,7 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
     std::vector<Eigen::VectorXd> pPrev, qPrev;   // outer FCG: the previous direction and S~ times it
     ExplicitSchurOptions::EnergyResult Eprev;
     const double s0 = std::sqrt(J0);
-    for (int it = 0;; ++it)
+    for (int it = 0; !opt.scoreOnly; ++it)
     {
       const auto ti = clock::now();
       std::vector<Eigen::VectorXd> yFull(nt), target(nt);

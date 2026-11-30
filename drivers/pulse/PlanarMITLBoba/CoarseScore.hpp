@@ -350,5 +350,92 @@ inline void prolongate(const SlabDump &coarse, const std::vector<Axis> &fineAxes
     mask.push_back(mk);
   }
 }
+/// The opposite of prolongate (Experiment B, audit 3): a solution on a fine mesh restricted to a coarser nested mesh --
+/// per-cell bases by L2 projection onto the coarse cells (exact on the coarse space), faces by keeping the faces that
+/// exist on both meshes (a fine face on a bisection vertex is dropped).
+inline SlabDump restrict(const SlabDump &fine, const std::vector<Axis> &fineAxes, const std::array<std::vector<double>, 4> &coarseVertices,
+                         int p, int dp, int quadratureDegree)
+{
+  std::vector<Axis> coarseAxes;
+  for (size_t d = 0; d < 4; ++d) coarseAxes.emplace_back(coarseVertices[d], p, dp, quadratureDegree);
+  for (size_t d = 0; d < 4; ++d) if (fineAxes[d].upperFaceFree) coarseAxes[d].freeUpperFace();
+  SlabDump out;
+  for (size_t d = 0; d < 4; ++d) out.vertices[d] = coarseVertices[d];
+  for (const auto &fb : fine.blocks)
+  {
+    BlockDump cb; cb.name = fb.name; cb.normal = fb.normal; cb.exterior = fb.exterior;
+    Eigen::VectorXd v = fb.values;
+    std::array<size_t, 4> n = fb.sizes;
+    for (size_t d = 0; d < 4; ++d)
+    {
+      const Axis &F = fineAxes[d], &C = coarseAxes[d];
+      // the coarse block's cell subset in d (free-outflow blocks: the u_x cells of one sign), from the fine one
+      std::vector<long> csC;
+      if (!fb.cellStart[d].empty())
+      {
+        const size_t cellsC = C.vertices.size() - 1, cellsF = F.vertices.size() - 1, nb = size_t(F.trace.cols()) / cellsF;
+        csC.assign(cellsC, -1); long count = 0;
+        for (size_t cc = 0; cc < cellsC; ++cc)
+        {
+          // a coarse cell is in the subset if the fine cell starting at its left vertex is
+          size_t cf = 0; while (cf < cellsF && std::abs(F.vertices[cf] - C.vertices[cc]) > 1e-12 * (1 + std::abs(C.vertices[cc]))) ++cf;
+          if (cf < cellsF && fb.cellStart[d][cf] >= 0) { csC[cc] = count; count += long(nb); }
+        }
+      }
+      cb.cellStart[d] = csC;
+      if (F.vertices == C.vertices) continue;
+      Eigen::MatrixXd R;
+      if (fb.normal == int(d))
+      {
+        if (fb.exterior != 0) { R = Eigen::MatrixXd::Identity(1, 1); }
+        else
+        {
+          const size_t cellsC = C.vertices.size() - 1, cellsF = F.vertices.size() - 1;
+          const size_t nC = size_t(C.faces.cols()), nFf = n[d];
+          R = Eigen::MatrixXd::Zero(Eigen::Index(nC), Eigen::Index(nFf));
+          for (size_t k = 0; k < nC; ++k)
+          {
+            const bool upperC = k + 1 == cellsC; const double x = C.vertices[k + 1];
+            for (size_t j = 0; j < nFf; ++j)
+            {
+              const bool upperF = j + 1 == cellsF;
+              if (upperC == upperF && std::abs(F.vertices[j + 1] - x) <= 1e-12 * (1 + std::abs(x))) { R(Eigen::Index(k), Eigen::Index(j)) = 1.0; break; }
+            }
+          }
+        }
+      }
+      else
+      {
+        const bool field = fb.normal < 0;
+        const Eigen::MatrixXd &Ff = field ? F.field : F.trace;
+        const Eigen::MatrixXd Cc = field ? C.fieldValuesAt(F.points) : C.traceValuesAt(F.points);
+        const Eigen::MatrixXd M = Cc.transpose() * F.weights.asDiagonal() * Cc;
+        const Eigen::MatrixXd Rfull = M.ldlt().solve(Cc.transpose() * F.weights.asDiagonal() * Ff);   // (cellsC nb) x (cellsF nb)
+        if (fb.cellStart[d].empty()) R = Rfull;
+        else
+        {
+          const size_t nb = size_t(Ff.cols()) / (F.vertices.size() - 1);
+          size_t rowsC = 0; for (long c : csC) if (c >= 0) rowsC += nb;
+          R = Eigen::MatrixXd::Zero(Eigen::Index(rowsC), Eigen::Index(n[d]));
+          for (size_t cc = 0; cc < csC.size(); ++cc)
+          {
+            if (csC[cc] < 0) continue;
+            for (size_t cf = 0; cf < fb.cellStart[d].size(); ++cf)
+            {
+              if (fb.cellStart[d][cf] < 0) continue;
+              R.block(csC[cc], fb.cellStart[d][cf], Eigen::Index(nb), Eigen::Index(nb)) =
+                Rfull.block(Eigen::Index(cc * nb), Eigen::Index(cf * nb), Eigen::Index(nb), Eigen::Index(nb));
+            }
+          }
+        }
+      }
+      v = applyMode(v, n, d, R);
+    }
+    cb.sizes = n; cb.values = v;
+    out.blocks.push_back(cb);
+  }
+  return out;
+}
+
 } // namespace CoarseScore
 } // namespace PlanarMITLBoba
