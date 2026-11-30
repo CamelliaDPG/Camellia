@@ -348,8 +348,10 @@ makeTensorVlasovBackend(std::shared_ptr<TensorVlasovBackendState> state)
         { gx(i + nx * j) = vx.front() + (vx.back() - vx.front()) * (i + 0.5) / nx; gt(i + nx * j) = vt.front() + (vt.back() - vt.front()) * (j + 0.5) / ntp; }
       }
       const auto mc = slab.moments(gx, gt, rel);
+      std::vector<std::pair<std::string, TensorVlasovSlab::Moments>> trialMoments;   // for the signed score against the union
       auto momentScore = [&](const TensorVlasovSlab &trial, const std::string &label) {
         const auto mt = trial.moments(gx, gt, rel);
+        trialMoments.push_back({label, mt});
         std::cout << "TT Vlasov backend: moment score [" << label << "]: dn/n " << (mt.density - mc.density).norm() / std::max(1e-300, mc.density.norm())
                   << " dJx/Jx " << (mt.x - mc.x).norm() / std::max(1e-300, mc.x.norm()) << std::endl;
       };
@@ -403,6 +405,20 @@ makeTensorVlasovBackend(std::shared_ptr<TensorVlasovBackendState> state)
         std::cout << "TT Vlasov backend: frozen score, slab " << state->slabOrdinal << " substep " << substep + 1 << ", refined in " << names[d] << std::endl;
         fine.solve();
         momentScore(fine, names[d]);
+        if (d == 4)
+        {
+          // signed moment score (11-30): how much closer each trial's moments are to the union solution's than the coarse
+          // solution's are -- (|m_c - m_U| - |m_trial - m_U|) / |m_c - m_U|, for n and J_x; the union solve (every direction
+          // refined, same frozen data) as the local reference
+          const auto mU = fine.moments(gx, gt, rel);
+          const double en = (mc.density - mU.density).norm(), ej = (mc.x - mU.x).norm();
+          for (const auto &tm : trialMoments)
+          {
+            if (tm.first == names[4]) continue;
+            std::cout << "TT Vlasov backend: signed moment score [" << tm.first << "]: n " << (en - (tm.second.density - mU.density).norm()) / std::max(1e-300, en)
+                      << " Jx " << (ej - (tm.second.x - mU.x).norm()) / std::max(1e-300, ej) << std::endl;
+          }
+        }
         if (d < 4) trialDumps.push_back(fine.scoreDump());
         else if (std::atoi(fz) == 2)
         {
