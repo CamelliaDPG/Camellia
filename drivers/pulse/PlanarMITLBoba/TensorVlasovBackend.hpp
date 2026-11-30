@@ -346,6 +346,29 @@ makeTensorVlasovBackend(std::shared_ptr<TensorVlasovBackendState> state)
       // d = 0..3: one direction refined; d = 4 (CAMELLIA_SCORE_FROZEN=2): every direction refined (the union mesh), solved
       // too, and the coarse and the four one-direction solutions scored on it in its common norm
       const size_t nTrials = std::atoi(fz) >= 2 ? 5 : 4;
+      // CAMELLIA_SCORE_FROZEN=3: also every single-band trial (one cell of one direction bisected), each scored on the
+      // union mesh with the others (the band scores of Nate's refinement algorithm, in one common norm)
+      std::vector<std::pair<std::string, CoarseScore::SlabDump>> bandDumps;
+      if (std::atoi(fz) >= 3)
+        for (size_t k = 0; k < 4; ++k)
+          for (size_t i = 0; i + 1 < slab.axes()[k].vertices.size(); ++i)
+          {
+            std::array<std::vector<double>, 4> verts;
+            for (size_t m = 0; m < 4; ++m) verts[m] = slab.axes()[m].vertices;
+            verts[k].insert(verts[k].begin() + long(i) + 1, 0.5 * (verts[k][i] + verts[k][i + 1]));
+            std::vector<std::vector<double>> vv(verts.begin(), verts.end());
+            TensorVlasovSlab band(state->problem, vv);
+            if (state->previousSlab && state->previousSlab->solved()) band.setInitialTraceProlongated(*state->previousSlab);
+            Eigen::MatrixXd Eb, Bb; sampleFields(band, Eb, Bb);
+            band.setFields(Eb, Bb, state->fieldTolerance);
+            band.setInflowDensity(state->inflowDensity());
+            band.setScoreCoarse(coarseDump);
+            band.setSlabOrdinal(state->slabOrdinal);
+            const std::string label = std::string("band ") + names[k] + ":" + std::to_string(i);
+            std::cout << "TT Vlasov backend: frozen score, slab " << state->slabOrdinal << " substep " << substep + 1 << ", " << label << std::endl;
+            band.solve();
+            bandDumps.push_back({label, band.scoreDump()});
+          }
       for (size_t d = 0; d < nTrials; ++d)
       {
         std::array<std::vector<double>, 4> verts;
@@ -358,11 +381,12 @@ makeTensorVlasovBackend(std::shared_ptr<TensorVlasovBackendState> state)
         fine.setInflowDensity(state->inflowDensity());
         fine.setScoreCoarse(coarseDump);
         if (d == 4) for (size_t k = 0; k < 4; ++k) fine.addScoreCandidate(names[k], trialDumps[k]);
+        if (d == 4) for (const auto &bd : bandDumps) fine.addScoreCandidate(bd.first, bd.second);
         fine.setSlabOrdinal(state->slabOrdinal);
         std::cout << "TT Vlasov backend: frozen score, slab " << state->slabOrdinal << " substep " << substep + 1 << ", refined in " << names[d] << std::endl;
         fine.solve();
         if (d < 4) trialDumps.push_back(fine.scoreDump());
-        else
+        else if (std::atoi(fz) == 2)
         {
           // Experiment B (audit 3): the union solution restricted to each one-direction mesh (refined in d only), scored
           // on the union mesh like the one-direction solutions above; no further solves
