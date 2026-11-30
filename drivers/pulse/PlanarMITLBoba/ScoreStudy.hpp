@@ -50,12 +50,28 @@ inline int runScoreStudy(const PlanarMITL::ComparisonProblem &problem)
     {
       CoarseScore::prolongate(*coarse, axes, problem.p, problem.dp, problem.quadratureDegree, system.names, system.sizes, system.layouts,
                               ex.scoreY, ex.scoreMask, &h, &flow);
+      if (!extra.empty())
+      {
+        ExplicitSchurOptions::ScoreCandidate cStar; cStar.label = "f*:coarse"; cStar.y = ex.scoreY;
+        cStar.mask.assign(cStar.y.size(), Eigen::VectorXd());
+        for (size_t a = 1; a < cStar.y.size(); ++a) cStar.mask[a] = Eigen::VectorXd::Ones(cStar.y[a].size());
+        cStar.mask[0] = Eigen::VectorXd::Zero(cStar.y[0].size());
+        ex.scoreExtra.push_back(cStar);
+      }
       for (const auto &e : extra)
       {
         ExplicitSchurOptions::ScoreCandidate cand; cand.label = e.first;
         CoarseScore::prolongate(e.second, axes, problem.p, problem.dp, problem.quadratureDegree, system.names, system.sizes, system.layouts,
                                 cand.y, cand.mask, &h, &flow);
         ex.scoreExtra.push_back(cand);
+        // the f / trace split (audit addendum 3.4): J*(f) = J minimized over all traces with f fixed (masked PCG); the f
+        // part of a trial's gain is J*(f_coarse) - J*(f_trial), the rest is the traces'
+        ExplicitSchurOptions::ScoreCandidate fStar = cand;
+        fStar.label = "f*:" + e.first;
+        fStar.mask.assign(cand.y.size(), Eigen::VectorXd());
+        for (size_t a = 1; a < cand.y.size(); ++a) fStar.mask[a] = Eigen::VectorXd::Ones(cand.y[a].size());
+        fStar.mask[0] = Eigen::VectorXd::Zero(cand.y[0].size());
+        ex.scoreExtra.push_back(fStar);
       }
     }
     Result r;
@@ -96,8 +112,12 @@ inline int runScoreStudy(const PlanarMITL::ComparisonProblem &problem)
             << " l2red " << 1.0 - uni.l2 * uni.l2 / e2c << std::endl;
   for (size_t k = 0; k < rows.size(); ++k)
   {
-    const double uRho = 2 + k < uni.scores.size() ? 1.0 - uni.scores[2 + k] / JPc : std::nan("");
+    auto J = [&](size_t i) { return i < uni.scores.size() ? uni.scores[i] : std::nan(""); };
+    // scores: [JPc, JU, J*(f_c), then per trial: J(trial), J*(f_trial)]
+    const double Jt = J(3 + 2 * k), Jft = J(4 + 2 * k), Jfc = J(2);
+    const double uRho = 1.0 - Jt / JPc, drop = JPc - Jt, fDrop = Jfc - Jft;
     std::cout << "STUDY " << rows[k].label << " unknowns " << rows[k].unknowns << " own_rho " << rows[k].ownRho << " union_rho " << uRho
+              << " f_share " << fDrop / drop << " (J*(f) drop " << fDrop / JPc << ")"
               << " l2 " << rows[k].l2 << " l2red " << 1.0 - rows[k].l2 * rows[k].l2 / e2c << std::endl;
   }
   return 0;
