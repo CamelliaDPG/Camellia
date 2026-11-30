@@ -336,14 +336,20 @@ makeTensorVlasovBackend(std::shared_ptr<TensorVlasovBackendState> state)
     if (const char *fz = std::getenv("CAMELLIA_SCORE_FROZEN"); fz && std::atoi(fz) != 0)
     {
       const auto coarseDump = slab.scoreDump();
-      const char *names[4] = {"x", "t", "u_x", "u_z"};
-      for (size_t d = 0; d < 4; ++d)
+      const char *names[5] = {"x", "t", "u_x", "u_z", "all (union)"};
+      std::vector<CoarseScore::SlabDump> trialDumps;
+      auto bisect = [](const std::vector<double> &v) {
+        std::vector<double> r;
+        for (size_t i = 0; i + 1 < v.size(); ++i) { r.push_back(v[i]); r.push_back(0.5 * (v[i] + v[i + 1])); }
+        r.push_back(v.back()); return r;
+      };
+      // d = 0..3: one direction refined; d = 4 (CAMELLIA_SCORE_FROZEN=2): every direction refined (the union mesh), solved
+      // too, and the coarse and the four one-direction solutions scored on it in its common norm
+      const size_t nTrials = std::atoi(fz) >= 2 ? 5 : 4;
+      for (size_t d = 0; d < nTrials; ++d)
       {
         std::array<std::vector<double>, 4> verts;
-        for (size_t k = 0; k < 4; ++k) verts[k] = slab.axes()[k].vertices;
-        std::vector<double> r;
-        for (size_t i = 0; i + 1 < verts[d].size(); ++i) { r.push_back(verts[d][i]); r.push_back(0.5 * (verts[d][i] + verts[d][i + 1])); }
-        r.push_back(verts[d].back()); verts[d] = r;
+        for (size_t k = 0; k < 4; ++k) verts[k] = (d == 4 || k == d) ? bisect(slab.axes()[k].vertices) : slab.axes()[k].vertices;
         std::vector<std::vector<double>> vv(verts.begin(), verts.end());
         TensorVlasovSlab fine(state->problem, vv);
         if (state->previousSlab && state->previousSlab->solved()) fine.setInitialTraceProlongated(*state->previousSlab);
@@ -351,9 +357,11 @@ makeTensorVlasovBackend(std::shared_ptr<TensorVlasovBackendState> state)
         fine.setFields(Ef, Bf, state->fieldTolerance);
         fine.setInflowDensity(state->inflowDensity());
         fine.setScoreCoarse(coarseDump);
+        if (d == 4) for (size_t k = 0; k < 4; ++k) fine.addScoreCandidate(names[k], trialDumps[k]);
         fine.setSlabOrdinal(state->slabOrdinal);
         std::cout << "TT Vlasov backend: frozen score, slab " << state->slabOrdinal << " substep " << substep + 1 << ", refined in " << names[d] << std::endl;
         fine.solve();
+        if (d < 4) trialDumps.push_back(fine.scoreDump());
       }
       slab.activateFields();
     }

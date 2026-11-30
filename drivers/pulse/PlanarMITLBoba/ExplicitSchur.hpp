@@ -126,6 +126,10 @@ struct ExplicitSchurOptions
   // coarse-to-fine score (CoarseScore.hpp): the prolongated coarse solution (full, unscaled, per trial block) and the
   // 0/1 masks of its new-face dofs (empty: none); after the solve, J of it (new faces minimized) against J of the solution
   std::vector<Eigen::VectorXd> scoreY, scoreMask;
+  // further candidates scored on this mesh after the solve (common-norm score on a union mesh): label, prolongated
+  // solution, new-face mask; each reports J and rho = 1 - J(P u)/J(P u_coarse) against the scoreY candidate
+  struct ScoreCandidate { std::string label; std::vector<Eigen::VectorXd> y, mask; };
+  std::vector<ScoreCandidate> scoreExtra;
   // S~ reuse (in): max over E_x, B_y of the relative L2 change of the sampled fields since the cached f pairs were built
   // (-1: unknown).  B's f block is linear in the fields, so this measures directly what the cached pairs miss; unlike
   // previousChange it is available at a slab's first substeps (whose f change is 1 by convention).
@@ -2603,26 +2607,12 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
     if (opt.iterate) *opt.iterate = yS;
     if (opt.scoreY.size() == nt)
     {
-      // coarse-to-fine score: J (exact operator, this solve's fields) of the prolongated coarse solution, with its
-      // new-face traces chosen to minimize J (PCG on those dofs only), against J of this solve's solution
+      // coarse-to-fine score: J (exact operator, this solve's fields) of the prolongated coarse solution (and of any
+      // further candidates), new-face traces chosen to minimize J where masked, against J of this solve's solution
       const auto tsc = clock::now();
       auto fdot = [&](const std::vector<Eigen::VectorXd> &u, const std::vector<Eigen::VectorXd> &w) { double d = 0; for (size_t a = 0; a < nt; ++a) d += u[a].dot(w[a]); return d; };
-      std::vector<Eigen::VectorXd> yP(nt), c(nt), mk(nt), yF(nt);
-      for (size_t a = 0; a < nt; ++a)
-      {
-        c[a] = toFull(ct[a]); yF[a] = toFull(yS(a));
-        if (opt.scoreY[a].size() != c[a].size()) throw std::runtime_error("explicit_S score: block size mismatch");
-        yP[a].resize(c[a].size()); mk[a] = Eigen::VectorXd::Zero(c[a].size());
-        const auto &n = blocks[a].global;
-        for (size_t g = 0; g < fullSize[a]; ++g)
-        {
-          size_t q = g; double pv = 1;
-          for (size_t d = 0; d < 4; ++d) { pv *= pf[a][d](q % n[d]); q /= n[d]; }
-          pv *= rAt(a, long(g));
-          yP[a](Eigen::Index(g)) = pv != 0 ? opt.scoreY[a](Eigen::Index(g)) / pv : 0.0;   // scaled = unscaled / P
-        }
-        if (opt.scoreMask.size() == nt && opt.scoreMask[a].size() == c[a].size()) mk[a] = opt.scoreMask[a];
-      }
+      std::vector<Eigen::VectorXd> c(nt), yF(nt);
+      for (size_t a = 0; a < nt; ++a) { c[a] = toFull(ct[a]); yF[a] = toFull(yS(a)); }
       auto Jof = [&](const std::vector<Eigen::VectorXd> &y, std::vector<Eigen::VectorXd> *rOut) {
         const auto Sy = applyFull(y); std::vector<Eigen::VectorXd> r(nt);
         for (size_t a = 0; a < nt; ++a) r[a] = c[a] - Sy[a];
@@ -2631,34 +2621,64 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
         return J;
       };
       const double JF = Jof(yF, nullptr);
-      std::vector<Eigen::VectorXd> r;
-      const double JP0 = Jof(yP, &r);
-      double JP = JP0; int steps = 0; double nNew = 0;
-      for (size_t a = 0; a < nt; ++a) nNew += mk[a].sum();
-      if (nNew > 0)
-      {
-        const auto &dinv = jacobiInv();
-        std::vector<Eigen::VectorXd> z(nt), pp(nt);
-        for (size_t a = 0; a < nt; ++a) { z[a] = mk[a].cwiseProduct(dinv[a].cwiseProduct(r[a])); pp[a] = z[a]; }
-        double rz = fdot(r, z), sum = 0; std::vector<double> dec;
-        while (steps < 2000 && rz > 0)
+      // J of one candidate (unscaled full vectors, optional new-face mask): returns {J before, J after the masked
+      // minimization, new dofs, steps}
+      auto scoreOne = [&](const std::vector<Eigen::VectorXd> &Y, const std::vector<Eigen::VectorXd> &M) {
+        std::vector<Eigen::VectorXd> yP(nt), mk(nt);
+        for (size_t a = 0; a < nt; ++a)
         {
-          auto q = applyFull(pp); for (size_t a = 0; a < nt; ++a) q[a] = mk[a].cwiseProduct(q[a]);
-          const double pq = fdot(pp, q); if (!(pq > 0)) break;
-          const double alpha = rz / pq;
-          for (size_t a = 0; a < nt; ++a) { yP[a] += alpha * pp[a]; r[a] -= alpha * q[a]; z[a] = mk[a].cwiseProduct(dinv[a].cwiseProduct(r[a])); }
-          dec.push_back(alpha * rz); sum += alpha * rz; JP -= alpha * rz; ++steps;
-          static const int minSteps = std::getenv("CAMELLIA_SCORE_MIN_STEPS") ? std::atoi(std::getenv("CAMELLIA_SCORE_MIN_STEPS")) : 8;
-          if (steps >= std::max(8, minSteps)) { double tail = 0; for (size_t j = dec.size() - 8; j < dec.size(); ++j) tail += dec[j]; if (tail < 1e-8 * sum) break; }
-          const double rzNew = fdot(r, z), beta = rzNew / rz; rz = rzNew;
-          for (size_t a = 0; a < nt; ++a) pp[a] = z[a] + beta * pp[a];
+          if (Y[a].size() != c[a].size()) throw std::runtime_error("explicit_S score: block size mismatch");
+          yP[a].resize(c[a].size()); mk[a] = Eigen::VectorXd::Zero(c[a].size());
+          const auto &n = blocks[a].global;
+          for (size_t g = 0; g < fullSize[a]; ++g)
+          {
+            size_t q = g; double pv = 1;
+            for (size_t d = 0; d < 4; ++d) { pv *= pf[a][d](q % n[d]); q /= n[d]; }
+            pv *= rAt(a, long(g));
+            yP[a](Eigen::Index(g)) = pv != 0 ? Y[a](Eigen::Index(g)) / pv : 0.0;   // scaled = unscaled / P
+          }
+          if (M.size() == nt && M[a].size() == c[a].size()) mk[a] = M[a];
         }
-        JP = Jof(yP, nullptr);   // exact, not the recurrence
-      }
-      std::cout << std::setprecision(10) << "explicit_S score: J(P u_coarse) " << JP0 << " -> " << JP << " with " << nNew
-                << " new-face dofs chosen (" << steps << " PCG steps); J(u_fine) " << JF << "; J0 " << J0 << std::setprecision(6)
+        std::vector<Eigen::VectorXd> r;
+        const double JP0 = Jof(yP, &r);
+        double JP = JP0; int steps = 0; double nNew = 0;
+        for (size_t a = 0; a < nt; ++a) nNew += mk[a].sum();
+        if (nNew > 0)
+        {
+          const auto &dinv = jacobiInv();
+          std::vector<Eigen::VectorXd> z(nt), pp(nt);
+          for (size_t a = 0; a < nt; ++a) { z[a] = mk[a].cwiseProduct(dinv[a].cwiseProduct(r[a])); pp[a] = z[a]; }
+          double rz = fdot(r, z), sum = 0; std::vector<double> dec;
+          while (steps < 2000 && rz > 0)
+          {
+            auto q = applyFull(pp); for (size_t a = 0; a < nt; ++a) q[a] = mk[a].cwiseProduct(q[a]);
+            const double pq = fdot(pp, q); if (!(pq > 0)) break;
+            const double alpha = rz / pq;
+            for (size_t a = 0; a < nt; ++a) { yP[a] += alpha * pp[a]; r[a] -= alpha * q[a]; z[a] = mk[a].cwiseProduct(dinv[a].cwiseProduct(r[a])); }
+            dec.push_back(alpha * rz); sum += alpha * rz; ++steps;
+            static const int minSteps = std::getenv("CAMELLIA_SCORE_MIN_STEPS") ? std::atoi(std::getenv("CAMELLIA_SCORE_MIN_STEPS")) : 8;
+            if (steps >= std::max(8, minSteps)) { double tail = 0; for (size_t j = dec.size() - 8; j < dec.size(); ++j) tail += dec[j]; if (tail < 1e-8 * sum) break; }
+            const double rzNew = fdot(r, z), beta = rzNew / rz; rz = rzNew;
+            for (size_t a = 0; a < nt; ++a) pp[a] = z[a] + beta * pp[a];
+          }
+          JP = Jof(yP, nullptr);   // exact, not the recurrence
+        }
+        return std::array<double, 4>{JP0, JP, nNew, double(steps)};
+      };
+      const auto sc = scoreOne(opt.scoreY, opt.scoreMask);
+      const double JP0 = sc[0], JP = sc[1];
+      std::cout << std::setprecision(10) << "explicit_S score: J(P u_coarse) " << JP0 << " -> " << JP << " with " << sc[2]
+                << " new-face dofs chosen (" << int(sc[3]) << " PCG steps); J(u_fine) " << JF << "; J0 " << J0 << std::setprecision(6)
                 << "; sqrt(J/J0) coarse " << std::sqrt(std::max(0.0, JP) / J0) << " fine " << std::sqrt(std::max(0.0, JF) / J0)
                 << "; rho = 1 - J_fine/J_coarse = " << 1.0 - JF / JP << " (" << seconds(tsc) << " s)" << std::endl;
+      for (const auto &cand : opt.scoreExtra)
+      {
+        const auto e = scoreOne(cand.y, cand.mask);
+        std::cout << std::setprecision(10) << "explicit_S score[" << cand.label << "]: J(P u) " << e[0] << " -> " << e[1] << " with " << e[2]
+                  << " new-face dofs chosen (" << int(e[3]) << " PCG steps); J(P u_coarse) " << JP << std::setprecision(6)
+                  << "; common-norm rho = 1 - J(P u)/J(P u_coarse) = " << 1.0 - e[1] / JP << " (this mesh's own solution: "
+                  << 1.0 - JF / JP << ")" << std::endl;
+      }
     }
     const double amenSeconds = seconds(ta);
     const auto tr = clock::now();

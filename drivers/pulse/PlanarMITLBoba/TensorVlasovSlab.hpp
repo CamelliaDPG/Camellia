@@ -146,6 +146,8 @@ public:
   }
   /// score this slab's next solve against a coarse solution held in memory (frozen-data scoring)
   void setScoreCoarse(const CoarseScore::SlabDump &d) { _scoreCoarse = std::make_shared<CoarseScore::SlabDump>(d); }
+  /// further candidates (label, solution on a coarser nested mesh) scored on this mesh after the next solve
+  void addScoreCandidate(const std::string &label, const CoarseScore::SlabDump &d) { _scoreExtra.push_back({label, d}); }
   /// the t = t_n trace of a previous slab whose (x, u_x, u_z) mesh is coarser (nested): prolongated onto this slab's
   /// trace bases, then as setInitialTrace
   void setInitialTraceProlongated(const TensorVlasovSlab &previous)
@@ -341,8 +343,17 @@ public:
       const std::string path = sc ? std::string(sc) + "/slab" + std::to_string(_slabOrdinal) + ".bin" : std::string("(in memory)");
       if (_scoreCoarse) coarse = *_scoreCoarse;
       if (_scoreCoarse || (_slabOrdinal >= 0 && CoarseScore::read(path, coarse)))
+      {
         CoarseScore::prolongate(coarse, _axes, _problem.p, _problem.dp, _problem.quadratureDegree, system.names, system.sizes,
                                 system.layouts, ex.scoreY, ex.scoreMask, _h.get(), &scoreFlow);
+        for (const auto &extra : _scoreExtra)
+        {
+          ExplicitSchurOptions::ScoreCandidate cand; cand.label = extra.first;
+          CoarseScore::prolongate(extra.second, _axes, _problem.p, _problem.dp, _problem.quadratureDegree, system.names, system.sizes,
+                                  system.layouts, cand.y, cand.mask, _h.get(), &scoreFlow);
+          ex.scoreExtra.push_back(cand);
+        }
+      }
       else std::cout << "tt_slab score: no coarse solution at " << path << std::endl;
     }
     const double assembly = std::chrono::duration<double>(clock::now() - t0).count();
@@ -455,5 +466,6 @@ private:
   int _slabOrdinal = -1;
   std::vector<BlockLayout> _layouts;
   std::shared_ptr<CoarseScore::SlabDump> _scoreCoarse;
+  std::vector<std::pair<std::string, CoarseScore::SlabDump>> _scoreExtra;
 };
 } // namespace PlanarMITLBoba
