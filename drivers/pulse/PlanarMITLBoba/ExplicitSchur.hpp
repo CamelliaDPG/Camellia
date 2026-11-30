@@ -2059,7 +2059,10 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
   //   |r~|^2 / lambda_max <= e_s^2 <= |r~|^2 / lambda_min,   J - |r~|^2/lambda_min <= eta^2 <= J - |r~|^2/lambda_max.
   // lambda_min, lambda_max: Ritz values of a short matrix-free Lanczos run from c~ (estimates, not rigorous bounds:
   // Ritz lambda_min >= lambda_min, so the e_s upper end can be low).  J by the same element loop as eps, element-local.
-  auto energyJ = [&](const std::vector<TTVector> &y) {
+  // bands (optional): the element energies J_K summed per cell index in each direction, bands[d][c_d] (J = sum_K J_K:
+  // the DPG error representation is element-local)
+  auto energyJ = [&](const std::vector<TTVector> &y, std::array<std::vector<double>, 4> *bands = nullptr) {
+    if (bands) for (size_t d = 0; d < 4; ++d) (*bands)[d].assign(cells[d], 0.0);
     std::vector<Eigen::VectorXd> xF(nt);
     for (size_t a = 0; a < nt; ++a) xF[a] = y.empty() ? Eigen::VectorXd() : toFull(scaleVector(y[a], a));
     std::mutex jLock; double J = 0;
@@ -2080,6 +2083,7 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
       const Eigen::VectorXd eK = separableGramSolve(*sep, classOf(c), res);
       const double jK = res.dot(eK);
       std::lock_guard<std::mutex> g(jLock); J += jK;
+      if (bands) for (size_t d = 0; d < 4; ++d) (*bands)[d][c[d]] += jK;
     });
     return J;
   };
@@ -2681,6 +2685,20 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
                   << " new-face dofs chosen (" << int(e[3]) << " PCG steps); J(P u_coarse) " << JP << std::setprecision(6)
                   << "; common-norm rho = 1 - J(P u)/J(P u_coarse) = " << 1.0 - e[1] / JP << " (this mesh's own solution: "
                   << 1.0 - JF / JP << ")" << std::endl;
+      }
+    }
+    // CAMELLIA_SCORE_BAND_ENERGY=1: this solution's element energies summed per band (cell index) in each direction --
+    // the free localization of the error (audit 4, 2); one element loop
+    if (std::getenv("CAMELLIA_SCORE_BAND_ENERGY"))
+    {
+      std::array<std::vector<double>, 4> bands;
+      const double Jtot = energyJ(yVec(yS), &bands);
+      const char *dn[4] = {"x", "t", "u_x", "u_z"};
+      for (size_t d = 0; d < 4; ++d)
+      {
+        std::cout << "explicit_S band energy " << dn[d] << " (J " << Jtot << "):" << std::setprecision(5);
+        for (double v : bands[d]) std::cout << " " << v / Jtot;
+        std::cout << std::setprecision(6) << std::endl;
       }
     }
     const double amenSeconds = seconds(ta);

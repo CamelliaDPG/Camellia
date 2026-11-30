@@ -898,7 +898,36 @@ Teuchos::RCP<VlasovSpaceTimeFormulation> getFormulation1D1T2V(const double c,
   Teuchos::RCP<ConfigurationSpaceFormulationMaxwell1D2V> configForm = Teuchos::rcp(new ConfigurationSpaceFormulationMaxwell1D2V(q, eps0) );
   
   MeshTopologyPtr spatialMeshTopo;
-  if (useGradedSpatialMesh)
+  // PLANAR_MITL_BAND_BISECT="d:i[,d:i...]" (banded-refinement study, 11-30): bisect cell i of direction d (0 = x, 2 = u_x,
+  // 3 = u_z) of the base mesh, after numSpatialRefinements / velocityBisections and before numUniformRefinements
+  auto bandCells = [](int dir) {
+    std::vector<int> cells;
+    if (const char *b = std::getenv("PLANAR_MITL_BAND_BISECT"))
+    {
+      std::stringstream ss(b); std::string item;
+      while (std::getline(ss, item, ',')) { int d = -1, i = -1; if (std::sscanf(item.c_str(), "%d:%d", &d, &i) == 2 && d == dir) cells.push_back(i); }
+    }
+    std::sort(cells.rbegin(), cells.rend());   // from the right, so the indices stay valid
+    return cells;
+  };
+  const auto xBands = bandCells(0);
+  if (useGradedSpatialMesh && !xBands.empty())
+  {
+    std::set<double> vertexSet {x0, x0+xWidth};
+    double right = x0 + xWidth;
+    for (int i=2; i<=xElements; i++) { right = (x0 + right) / 2.0; vertexSet.insert(right); }
+    std::vector<double> vertices(vertexSet.begin(), vertexSet.end());
+    for (int r=0; r<numSpatialRefinements; r++)
+    {
+      std::vector<double> refined;
+      for (int i=0; i+1<(int)vertices.size(); i++) { refined.push_back(vertices[i]); refined.push_back((vertices[i] + vertices[i+1]) / 2.0); }
+      refined.push_back(vertices.back());
+      vertices = refined;
+    }
+    for (int i : xBands) if (i >= 0 && i + 1 < (int)vertices.size()) vertices.insert(vertices.begin() + i + 1, 0.5 * (vertices[i] + vertices[i + 1]));
+    spatialMeshTopo = MeshFactory::intervalMeshTopology(vertices);
+  }
+  else if (useGradedSpatialMesh)
   {
     spatialMeshTopo = MeshFactory::geometricGradedIntervalMeshTopology(x0, x0+xWidth, xElements);
     if (numSpatialRefinements > 0)
@@ -1660,6 +1689,19 @@ int main(int argc, char *argv[])
     };
     bisectAll(velocitySpaceVertices_x, velocityBisectionsX);
     bisectAll(velocitySpaceVertices_y, velocityBisectionsY);
+    // PLANAR_MITL_BAND_BISECT (see the spatial mesh): single velocity cells, d = 2 (u_x) or 3 (u_y = u_z)
+    for (int d : {2, 3})
+    {
+      auto &v = d == 2 ? velocitySpaceVertices_x : velocitySpaceVertices_y;
+      std::vector<int> cells;
+      if (const char *b = std::getenv("PLANAR_MITL_BAND_BISECT"))
+      {
+        std::stringstream ss(b); std::string item;
+        while (std::getline(ss, item, ',')) { int dd = -1, i = -1; if (std::sscanf(item.c_str(), "%d:%d", &dd, &i) == 2 && dd == d) cells.push_back(i); }
+      }
+      std::sort(cells.rbegin(), cells.rend());
+      for (int i : cells) if (i >= 0 && i + 1 < (int)v.size()) v.insert(v.begin() + i + 1, 0.5 * (v[i] + v[i + 1]));
+    }
     const int vxElements = int(velocitySpaceVertices_x.size()) - 1;
     const int vyElements = int(velocitySpaceVertices_y.size()) - 1;
     

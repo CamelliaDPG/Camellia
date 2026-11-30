@@ -337,6 +337,22 @@ makeTensorVlasovBackend(std::shared_ptr<TensorVlasovBackendState> state)
     {
       const auto coarseDump = slab.scoreDump();
       const char *names[5] = {"x", "t", "u_x", "u_z", "all (union)"};
+      // moment-change score (audit 4, 5): |n_trial - n_coarse| / |n_coarse| and the same for J_x, on a 200 x 10 (x, t) grid
+      // over the slab -- what Maxwell sees; a refinement that does not move the moments cannot move the coupled solution
+      const bool rel = form.useRelativisticCurrentMoments();
+      Eigen::VectorXd gx, gt;
+      {
+        const auto &vx = slab.axes()[0].vertices, &vt = slab.axes()[1].vertices;
+        const int nx = 200, ntp = 10; gx.resize(nx * ntp); gt.resize(nx * ntp);
+        for (int j = 0; j < ntp; ++j) for (int i = 0; i < nx; ++i)
+        { gx(i + nx * j) = vx.front() + (vx.back() - vx.front()) * (i + 0.5) / nx; gt(i + nx * j) = vt.front() + (vt.back() - vt.front()) * (j + 0.5) / ntp; }
+      }
+      const auto mc = slab.moments(gx, gt, rel);
+      auto momentScore = [&](const TensorVlasovSlab &trial, const std::string &label) {
+        const auto mt = trial.moments(gx, gt, rel);
+        std::cout << "TT Vlasov backend: moment score [" << label << "]: dn/n " << (mt.density - mc.density).norm() / std::max(1e-300, mc.density.norm())
+                  << " dJx/Jx " << (mt.x - mc.x).norm() / std::max(1e-300, mc.x.norm()) << std::endl;
+      };
       std::vector<CoarseScore::SlabDump> trialDumps;
       auto bisect = [](const std::vector<double> &v) {
         std::vector<double> r;
@@ -367,6 +383,7 @@ makeTensorVlasovBackend(std::shared_ptr<TensorVlasovBackendState> state)
             const std::string label = std::string("band ") + names[k] + ":" + std::to_string(i);
             std::cout << "TT Vlasov backend: frozen score, slab " << state->slabOrdinal << " substep " << substep + 1 << ", " << label << std::endl;
             band.solve();
+            momentScore(band, label);
             bandDumps.push_back({label, band.scoreDump()});
           }
       for (size_t d = 0; d < nTrials; ++d)
@@ -385,6 +402,7 @@ makeTensorVlasovBackend(std::shared_ptr<TensorVlasovBackendState> state)
         fine.setSlabOrdinal(state->slabOrdinal);
         std::cout << "TT Vlasov backend: frozen score, slab " << state->slabOrdinal << " substep " << substep + 1 << ", refined in " << names[d] << std::endl;
         fine.solve();
+        momentScore(fine, names[d]);
         if (d < 4) trialDumps.push_back(fine.scoreDump());
         else if (std::atoi(fz) == 2)
         {
