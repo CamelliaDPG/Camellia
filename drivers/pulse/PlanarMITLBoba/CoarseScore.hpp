@@ -190,7 +190,7 @@ inline bool fieldDefinedNewFaces(const BlockDump &cf, const std::vector<Axis> &c
   Eigen::MatrixXd Pn = Eigen::MatrixXd::Zero(Eigen::Index(nF[nd]), Eigen::Index(cf.sizes[nd]));
   {
     const Axis &F = fineAxes[nd];
-    Eigen::VectorXd pts(Eigen::Index(nF[nd])); std::vector<Eigen::Index> rows;
+    Eigen::VectorXd pts(static_cast<Eigen::Index>(nF[nd])); std::vector<Eigen::Index> rows;
     for (size_t j = 0; j < nF[nd]; ++j) if (newFaces[nd][j]) { pts(Eigen::Index(rows.size())) = F.vertices[j + 1]; rows.push_back(Eigen::Index(j)); }
     const Eigen::MatrixXd V = coarseAxes[nd].fieldValuesAt(Eigen::VectorXd(pts.head(Eigen::Index(rows.size()))));
     for (size_t r = 0; r < rows.size(); ++r) Pn.row(rows[r]) = V.row(Eigen::Index(r));
