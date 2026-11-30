@@ -1,6 +1,8 @@
 #include "Camellia.h"
 #include "TensorProductAssembly.hpp"
 #include "TensorComparison.hpp"
+#include "ScoreStudy.hpp"
+namespace PlanarMITLBoba { int runScoreStudyEntry(const PlanarMITL::ComparisonProblem &p) { return runScoreStudy(p); } }
 #include "TensorVlasovSlab.hpp"
 #include <iomanip>
 

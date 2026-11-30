@@ -437,5 +437,26 @@ inline SlabDump restrict(const SlabDump &fine, const std::vector<Axis> &fineAxes
   return out;
 }
 
+/// A dump of a solution (BlockVector, blocks in `names` order from 1) on axes with the given vertices.
+inline SlabDump dumpOf(const std::vector<std::vector<double>> &vertices, const std::vector<std::string> &names,
+                       const std::vector<BlockLayout> &layouts, const BlockVector &solution)
+{
+  SlabDump dump;
+  for (size_t d = 0; d < 4; ++d) dump.vertices[d] = vertices[d];
+  for (size_t b = 1; b < names.size(); ++b)
+  {
+    BlockDump bd; bd.name = names[b]; bd.normal = normalOf(bd.name);
+    if (b < layouts.size()) { bd.exterior = layouts[b].exterior; bd.cellStart = layouts[b].cellStart; }
+    const TTVector &v = solution(b);
+    for (size_t d = 0; d < 4; ++d) bd.sizes[d] = v.sizes(d);
+    auto full = v.decompress(); auto in = full.const_view();
+    bd.values.resize(Eigen::Index(bd.sizes[0] * bd.sizes[1] * bd.sizes[2] * bd.sizes[3]));
+    for (size_t i3 = 0; i3 < bd.sizes[3]; ++i3) for (size_t i2 = 0; i2 < bd.sizes[2]; ++i2) for (size_t i1 = 0; i1 < bd.sizes[1]; ++i1) for (size_t i0 = 0; i0 < bd.sizes[0]; ++i0)
+      bd.values(Eigen::Index(i0 + bd.sizes[0] * (i1 + bd.sizes[1] * (i2 + bd.sizes[2] * i3)))) = in({i0, i1, i2, i3});
+    dump.blocks.push_back(bd);
+  }
+  return dump;
+}
+
 } // namespace CoarseScore
 } // namespace PlanarMITLBoba

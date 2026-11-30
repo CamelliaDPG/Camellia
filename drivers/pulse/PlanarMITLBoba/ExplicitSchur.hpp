@@ -132,6 +132,8 @@ struct ExplicitSchurOptions
   std::vector<ScoreCandidate> scoreExtra;
   // score only: no solve -- the warm-start iterate is taken as the solution and only the scores are computed
   bool scoreOnly = false;
+  // if set: the score's energies, [J(P u_coarse), J(u_fine), J(P u) for each scoreExtra candidate]
+  std::shared_ptr<std::vector<double>> scoreResults;
   // S~ reuse (in): max over E_x, B_y of the relative L2 change of the sampled fields since the cached f pairs were built
   // (-1: unknown).  B's f block is linear in the fields, so this measures directly what the cached pairs miss; unlike
   // previousChange it is available at a slab's first substeps (whose f change is 1 by convention).
@@ -2674,6 +2676,7 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
       };
       const auto sc = scoreOne(opt.scoreY, opt.scoreMask);
       const double JP0 = sc[0], JP = sc[1];
+      if (opt.scoreResults) { opt.scoreResults->clear(); opt.scoreResults->push_back(JP); opt.scoreResults->push_back(JF); }
       std::cout << std::setprecision(10) << "explicit_S score: J(P u_coarse) " << JP0 << " -> " << JP << " with " << sc[2]
                 << " new-face dofs chosen (" << int(sc[3]) << " PCG steps); J(u_fine) " << JF << "; J0 " << J0 << std::setprecision(6)
                 << "; sqrt(J/J0) coarse " << std::sqrt(std::max(0.0, JP) / J0) << " fine " << std::sqrt(std::max(0.0, JF) / J0)
@@ -2681,6 +2684,7 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
       for (const auto &cand : opt.scoreExtra)
       {
         const auto e = scoreOne(cand.y, cand.mask);
+        if (opt.scoreResults) opt.scoreResults->push_back(e[1]);
         std::cout << std::setprecision(10) << "explicit_S score[" << cand.label << "]: J(P u) " << e[0] << " -> " << e[1] << " with " << e[2]
                   << " new-face dofs chosen (" << int(e[3]) << " PCG steps); J(P u_coarse) " << JP << std::setprecision(6)
                   << "; common-norm rho = 1 - J(P u)/J(P u_coarse) = " << 1.0 - e[1] / JP << " (this mesh's own solution: "

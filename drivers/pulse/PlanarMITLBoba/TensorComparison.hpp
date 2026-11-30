@@ -393,6 +393,7 @@ inline int runTensorComparison(int argc, char **argv)
               << " test_norm=" << (norm.separable ? "separable (N5)" : "graph") << " acceleration_bounds=" << norm.accelerationBounds[0]
               << "," << norm.accelerationBounds[1] << '\n';
   }
+  if (std::getenv("PLANAR_MITL_SCORE_STUDY")) { int runScoreStudyEntry(const PlanarMITL::ComparisonProblem &); return runScoreStudyEntry(problem); }
   if (problem.freeOutflowX && (problem.schurChebyshev || (problem.explicitSchur && problem.explicitSchurSolver != "amen")))
     throw std::invalid_argument("--freeOutflowX: mixed AMEn or explicit S + amen only");
   auto system = assemble(axes,h,problem.qOverM,problem.Ex,problem.By,norm,problem.svdTolerance,
