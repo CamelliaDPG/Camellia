@@ -2354,7 +2354,23 @@ void VlasovSpaceTimeFormulation::solve()
     // First slab (or a slab without a predecessor): solve for the fields of the current f (e.g., the vacuum field set
     // by the potential BCs, when f is zero inside the slab) before the first Vlasov solve, rather than starting it from
     // zero fields.  Later slabs are seeded by configureNextSlab().
-    configurationSpaceSolve();
+    // The moments read f's coefficients, so this needs f to have been assigned on every cell.  A driver that leaves f
+    // unassigned until the first Vlasov solve (e.g., TwoStreamSpaceTime) keeps the earlier behavior: start from the
+    // current fields.  The decision is made collectively.
+    auto vlasovSoln = this->vlasovSolution();
+    int myCellsMissingCoefficients = 0;
+    for (const auto &cellID : vlasovSoln->mesh()->cellIDsInPartition())
+    {
+      if (!vlasovSoln->cellHasCoefficientsAssigned(cellID))
+      {
+        myCellsMissingCoefficients = 1;
+        break;
+      }
+    }
+    if (MPIWrapper::sum(vlasovSoln->mesh()->Comm(), myCellsMissingCoefficients) == 0)
+    {
+      configurationSpaceSolve();
+    }
   }
 
   for (int substepOrdinal=0; substepOrdinal < _maxSubsteps; substepOrdinal++)
