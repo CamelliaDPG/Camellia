@@ -166,12 +166,72 @@ inline Eigen::VectorXd applyMode(const Eigen::VectorXd &v, std::array<size_t, 4>
   return out;
 }
 
+/// New-face traces defined by the coarse field (Nate, 11-30): on a face that is new on the fine mesh the trace is the
+/// flux of the coarse f, t^ = (beta . n) f_coarse (f_coarse is smooth there: the face lies inside a coarse cell), so the
+/// new-face term <t^ - (beta . n) f, [v]> of the residual vanishes and J measures the coarse solution itself.  Projected
+/// onto the fine trace basis in the tangential directions (exact for t, where beta . n = 1; for x, beta . n =
+/// u_x / gamma through the Lorentz-factor SVD, sum_k (u_x l_k(u_x)) r_k(u_z)).  Returns the fine trace block's full
+/// vector with values on the new-face dofs only.  Velocity normals (the acceleration, field-dependent): not available.
+inline bool fieldDefinedNewFaces(const BlockDump &cf, const std::vector<Axis> &coarseAxes, const std::vector<Axis> &fineAxes,
+                                 const LorentzFactors *h, int normal, const std::array<std::vector<char>, 4> &newFaces,
+                                 const std::array<size_t, 4> &nF, Eigen::VectorXd &out)
+{
+  if (normal != 0 && normal != 1) return false;
+  if (normal == 0 && !h) return false;
+  const size_t nd = size_t(normal);
+  // per-direction factors (fine x coarse-field): normal direction: coarse field values at the new faces' points (rows of
+  // the fine faces; old faces zero); tangential: L2 projection of (weight x coarse field) onto the fine trace basis
+  auto tangential = [&](size_t d, const Eigen::VectorXd &w) {
+    const Axis &F = fineAxes[d];
+    const Eigen::MatrixXd C = coarseAxes[d].fieldValuesAt(F.points);
+    const Eigen::MatrixXd M = F.trace.transpose() * F.weights.asDiagonal() * F.trace;
+    return Eigen::MatrixXd(M.ldlt().solve(F.trace.transpose() * (F.weights.array() * w.array()).matrix().asDiagonal() * C));
+  };
+  Eigen::MatrixXd Pn = Eigen::MatrixXd::Zero(Eigen::Index(nF[nd]), Eigen::Index(cf.sizes[nd]));
+  {
+    const Axis &F = fineAxes[nd];
+    Eigen::VectorXd pts(Eigen::Index(nF[nd])); std::vector<Eigen::Index> rows;
+    for (size_t j = 0; j < nF[nd]; ++j) if (newFaces[nd][j]) { pts(Eigen::Index(rows.size())) = F.vertices[j + 1]; rows.push_back(Eigen::Index(j)); }
+    const Eigen::MatrixXd V = coarseAxes[nd].fieldValuesAt(Eigen::VectorXd(pts.head(Eigen::Index(rows.size()))));
+    for (size_t r = 0; r < rows.size(); ++r) Pn.row(rows[r]) = V.row(Eigen::Index(r));
+  }
+  // weight terms over (u_x, u_z): t: one term of ones; x: u_x l_k(u_x), r_k(u_z)
+  std::vector<std::pair<Eigen::VectorXd, Eigen::VectorXd>> terms;
+  const Eigen::VectorXd onesX = Eigen::VectorXd::Ones(fineAxes[2].points.size()), onesZ = Eigen::VectorXd::Ones(fineAxes[3].points.size());
+  if (normal == 1) terms.push_back({onesX, onesZ});
+  else for (Eigen::Index k = 0; k < h->left.cols(); ++k) terms.push_back({Eigen::VectorXd(h->left.col(k).array() * fineAxes[2].points.array()), h->right.col(k)});
+  const Eigen::VectorXd onesD0 = Eigen::VectorXd::Ones(fineAxes[0].points.size()), onesD1 = Eigen::VectorXd::Ones(fineAxes[1].points.size());
+  out = Eigen::VectorXd::Zero(Eigen::Index(nF[0] * nF[1] * nF[2] * nF[3]));
+  for (const auto &term : terms)
+  {
+    std::array<size_t, 4> n = cf.sizes;
+    Eigen::VectorXd v = cf.values;
+    for (size_t d = 0; d < 4; ++d)
+    {
+      Eigen::MatrixXd P;
+      if (d == nd) P = Pn;
+      else if (d == 2) P = tangential(2, term.first);
+      else if (d == 3) P = tangential(3, term.second);
+      else P = tangential(d, d == 0 ? onesD0 : onesD1);
+      v = applyMode(v, n, d, P);
+    }
+    out += v;
+  }
+  return true;
+}
+
 /// The coarse slab prolongated to the fine axes: per fine block (in `names` order, from index 1), the full unscaled
-/// vector and a 0/1 mask of the new-face dofs (empty: none).  p, dp, quadrature degree as the fine axes.
+/// vector and a 0/1 mask of the new-face dofs left free (empty: none).  p, dp, quadrature degree as the fine axes.
+/// traces: "field" (default; CAMELLIA_SCORE_TRACES): new-face traces from the coarse f where available (t and x
+/// normals), minimized otherwise; "min": all new-face traces minimized.
 inline void prolongate(const SlabDump &coarse, const std::vector<Axis> &fineAxes, int p, int dp, int quadratureDegree,
                        const std::vector<std::string> &names, const std::vector<Sizes> &sizes, const std::vector<BlockLayout> &layouts,
-                       std::vector<Eigen::VectorXd> &out, std::vector<Eigen::VectorXd> &mask)
+                       std::vector<Eigen::VectorXd> &out, std::vector<Eigen::VectorXd> &mask, const LorentzFactors *h = nullptr)
 {
+  const char *tr = std::getenv("CAMELLIA_SCORE_TRACES");
+  const bool fieldTraces = !(tr && std::string(tr) == "min");
+  const BlockDump *coarseF = nullptr;
+  for (const auto &x : coarse.blocks) if (x.name == "f") coarseF = &x;
   std::vector<Axis> coarseAxes;
   for (size_t d = 0; d < 4; ++d) coarseAxes.emplace_back(coarse.vertices[d], p, dp, quadratureDegree);
   for (size_t d = 0; d < 4; ++d)
@@ -197,6 +257,18 @@ inline void prolongate(const SlabDump &coarse, const std::vector<Axis> &fineAxes
       v = applyMode(v, n, d, P);
       for (char c : newFaces[d]) anyNew = anyNew || c;
     }
+    if (anyNew && fieldTraces && coarseF && layout.exterior == 0)
+    {
+      Eigen::VectorXd nf;
+      if (fieldDefinedNewFaces(*coarseF, coarseAxes, fineAxes, h, normal, newFaces, nF, nf))
+      {
+        v += nf;
+        std::cout << "tt_slab score: " << names[b] << " new-face traces from the coarse f" << std::endl;
+        out.push_back(v); mask.push_back(Eigen::VectorXd());
+        continue;
+      }
+    }
+    if (anyNew) std::cout << "tt_slab score: " << names[b] << " new-face traces minimized" << std::endl;
     out.push_back(v);
     if (!anyNew) { mask.push_back(Eigen::VectorXd()); continue; }
     // a dof is new if its index in any direction is a new face

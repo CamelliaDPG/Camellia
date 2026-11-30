@@ -291,7 +291,7 @@ public:
       const std::string path = std::string(sc) + "/slab" + std::to_string(_slabOrdinal) + ".bin";
       if (_slabOrdinal >= 0 && CoarseScore::read(path, coarse))
         CoarseScore::prolongate(coarse, _axes, _problem.p, _problem.dp, _problem.quadratureDegree, system.names, system.sizes,
-                                system.layouts, ex.scoreY, ex.scoreMask);
+                                system.layouts, ex.scoreY, ex.scoreMask, _h.get());
       else std::cout << "tt_slab score: no coarse solution at " << path << std::endl;
     }
     const double assembly = std::chrono::duration<double>(clock::now() - t0).count();
