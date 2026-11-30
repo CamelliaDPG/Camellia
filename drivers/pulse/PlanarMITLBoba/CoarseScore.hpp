@@ -262,6 +262,8 @@ inline void prolongate(const SlabDump &coarse, const std::vector<Axis> &fineAxes
       Eigen::VectorXd nf;
       if (fieldDefinedNewFaces(*coarseF, coarseAxes, fineAxes, h, normal, newFaces, nF, nf))
       {
+        // CAMELLIA_SCORE_TRACE_SIGN=-1: flip the field-defined traces (audit 3: sign test; J must rise far above J_min)
+        if (const char *sg = std::getenv("CAMELLIA_SCORE_TRACE_SIGN")) nf *= std::atof(sg);
         v += nf;
         std::cout << "tt_slab score: " << names[b] << " new-face traces from the coarse f" << std::endl;
         out.push_back(v); mask.push_back(Eigen::VectorXd());

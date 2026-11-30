@@ -2648,7 +2648,8 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
           const double alpha = rz / pq;
           for (size_t a = 0; a < nt; ++a) { yP[a] += alpha * pp[a]; r[a] -= alpha * q[a]; z[a] = mk[a].cwiseProduct(dinv[a].cwiseProduct(r[a])); }
           dec.push_back(alpha * rz); sum += alpha * rz; JP -= alpha * rz; ++steps;
-          if (steps >= 8) { double tail = 0; for (size_t j = dec.size() - 8; j < dec.size(); ++j) tail += dec[j]; if (tail < 1e-8 * sum) break; }
+          static const int minSteps = std::getenv("CAMELLIA_SCORE_MIN_STEPS") ? std::atoi(std::getenv("CAMELLIA_SCORE_MIN_STEPS")) : 8;
+          if (steps >= std::max(8, minSteps)) { double tail = 0; for (size_t j = dec.size() - 8; j < dec.size(); ++j) tail += dec[j]; if (tail < 1e-8 * sum) break; }
           const double rzNew = fdot(r, z), beta = rzNew / rz; rz = rzNew;
           for (size_t a = 0; a < nt; ++a) pp[a] = z[a] + beta * pp[a];
         }
