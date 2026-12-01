@@ -1732,6 +1732,7 @@ int main(int argc, char *argv[])
     if (const char *mf = std::getenv("PLANAR_MITL_MESH_FILE"))
     {
       std::ifstream in(mf); std::string line; std::vector<double> ux, uz;
+      if (!in) throw std::runtime_error(std::string("PLANAR_MITL_MESH_FILE: cannot read ") + mf);
       while (std::getline(in, line))
       {
         std::stringstream ls(line); std::string key; ls >> key; double v;
