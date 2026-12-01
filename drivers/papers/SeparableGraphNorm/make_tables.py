@@ -132,7 +132,7 @@ def vlasov4d(lines):
              'sepC0.1': r'graph$\oplus$, transport-scale $C=0.1$', 'sepC1.6': r'graph$\oplus$, transport-scale $C=1.6$',
              'graphC1.6inh': r'graph, inherited $C=1.6$', 'sepC1.6inh': r'graph$\oplus$, inherited $C=1.6$'}
     out = [r'\begin{tabular}{lccccc}', r'\toprule',
-           r'norm, weight & base & $x$ bisected & $t$ bisected & $u_x$ bisected & $u_z$ bisected\\', r'\midrule']
+           r'norm, $L^2$ weight & base & $x$ bisected & $t$ bisected & $u_x$ bisected & $u_z$ bisected\\', r'\midrule']
     for l in lines:
         head, rest = l.split('|')
         vals = re.findall(r'\S+=(\S*)', rest)
@@ -140,6 +140,66 @@ def vlasov4d(lines):
                    ' & '.join(dec(float(v), 4) if v else '--' for v in vals) + r'\\')
     out += [r'\bottomrule', r'\end{tabular}']
     return out
+
+
+def enrichment_small_gamma(lines):
+    """Two tabulars: the small-gamma blocks (shaped as the enrichment table) and the fixed-gamma layer check; and the
+    worst graph-norm check (computed dp = 10 over the exact ideal)."""
+    main, layers, mode = [], [], None
+    for l in lines:
+        if l.startswith('# small gamma'):
+            mode = main; continue
+        if l.startswith('# layers'):
+            mode = layers; continue
+        if mode is not None and l.strip() and not l.startswith('#'):
+            mode.append(l)
+    data, gammas, checks = {}, [], {}
+    for l in main:
+        head, ideal, check, ratios = [x.strip() for x in l.split('|')]
+        norm, pp, g = head.split()
+        pp = int(pp.split('=')[1]); g = g.split('=')[1]
+        if g not in gammas:
+            gammas.append(g)
+        data[(norm, pp, g)] = (float(ideal), [float(r) for r in ratios.split()])
+        if check != '-':
+            checks[(norm, pp, g)] = float(check)
+    ps = sorted({k[1] for k in data})
+
+    def cell(r):
+        s = dec(r) if r < 0.9995 else '1.00'
+        return f'\\textbf{{{s}}}' if r < 0.95 else s
+
+    def gexp(g):
+        m, e = g.split('e')
+        return f'$10^{{{int(e)}}}$' if float(m) == 1 else f'${g}$'
+
+    ng = len(gammas)
+    t = [r'\begin{tabular}{ll' + 'c' * ng + '}', r'\toprule',
+         r' & & \multicolumn{' + str(ng) + r'}{c}{dimensionless weight $\gamma=\alpha h^2/|\bbeta|^2$}\\ \cmidrule(l){3-' +
+         str(2 + ng) + '}',
+         r'test norm, $H^1$ order & & ' + ' & '.join(gexp(g) for g in gammas) + r'\\']
+    for norm, rows in [('graph', list(range(1, 9))), ('separable', [1, 2])]:
+        for pp in ps:
+            t.append(r'\midrule')
+            if norm == 'graph':
+                ideal = ' & '.join(f"{data[(norm, pp, g)][0]:.7f}" for g in gammas)
+                t.append(f"{NORM[norm]}, $p={pp}$ & ideal $\\mu/(\\mu+\\alpha)$ & " + ideal + r'\\')
+            else:
+                ideal = ' & '.join(sci(data[(norm, pp, g)][0]) for g in gammas)
+                t.append(f"{NORM[norm]}, $p={pp}$ & ideal $\\lambda_{{\\min}}$ & " + ideal + r'\\')
+            for dp in rows:
+                t.append(f" & ratio, $\\Delta p={dp}$ & " + ' & '.join(cell(data[(norm, pp, g)][1][dp - 1]) for g in gammas) + r'\\')
+    t += [r'\bottomrule', r'\end{tabular}']
+    lt = [r'\begin{tabular}{llcccccc}', r'\toprule',
+          r'$H^1$ order & mesh & $\Delta p=1$ & $2$ & $3$ & $4$ & $5$ & $6$\\', r'\midrule']
+    for l in layers:
+        head, ideal, ratios = [x.strip() for x in l.split('|')]
+        pp, n = head.split()
+        n = n.split('=')[1]
+        lt.append(f"${pp}$ & ${n}\\times{n}$ & " + ' & '.join(cell(float(r)) for r in ratios.split()) + r'\\')
+    lt += [r'\bottomrule', r'\end{tabular}']
+    worst = min(checks.values()) if checks else float('nan')
+    return t, lt, worst
 
 
 if __name__ == '__main__':
@@ -155,6 +215,12 @@ if __name__ == '__main__':
         lines = read(results, name)
         if lines:
             write(name, fn(lines))
+    path = os.path.join(results, 'run_enrichment_small_gamma', 'summary.txt')
+    if os.path.exists(path):
+        t, lt, worst = enrichment_small_gamma([l.rstrip('\n') for l in open(path)])
+        write('run_enrichment_small_gamma', t)
+        write('run_enrichment_small_gamma_layers', lt)
+        print('small gamma: worst graph check (computed dp=10 / exact ideal):', worst)
     path = os.path.join(results, 'run_accuracy', 'summary.txt')
     if os.path.exists(path):
         pulse, smooth = accuracy([l.rstrip('\n') for l in open(path)])
