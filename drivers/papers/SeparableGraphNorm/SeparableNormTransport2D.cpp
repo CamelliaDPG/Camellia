@@ -38,6 +38,7 @@
 #include <Teuchos_LAPACK.hpp>
 
 #include <algorithm>
+#include <fstream>
 #include <cmath>
 #include <functional>
 #include <iomanip>
@@ -92,7 +93,9 @@ namespace
   };
 
   //! extreme eigenvalues of the field energy (traces eliminated) against the field mass; serial, dense
-  void fieldEnergySpectrum(SolutionPtr soln, MeshPtr mesh, BCPtr bcZero, VarPtr u, int numToPrint)
+  //! with modesFile: also the lowest numModes eigenvectors, written as cell means (mode, lambda, x, t, mean) to a CSV file
+  void fieldEnergySpectrum(SolutionPtr soln, MeshPtr mesh, BCPtr bcZero, VarPtr u, int numToPrint,
+                           const string &modesFile = "", int numModes = 0)
   {
     soln->initializeLHSVector();
     soln->initializeStiffnessAndLoad();
@@ -117,6 +120,8 @@ namespace
       }
     const int nf = fieldDofs.size();
     std::vector<double> M(nf * nf, 0.0);
+    struct CellMean { double x, t, area; std::vector<std::pair<int, double>> integrals; };
+    std::vector<CellMean> cellMeans;
     for (auto cellID : cellIDs)
     {
       BasisCachePtr bc = BasisCache::basisCacheForCell(mesh, cellID);
@@ -125,6 +130,22 @@ namespace
       auto wvals = bc->getTransformedWeightedValues(basis, OP_VALUE);
       const auto g = mesh->globalDofAssignment()->globalDofIndicesForFieldVariable(cellID, u->ID());
       const int F = basis->getCardinality(), P = vals->dimension(2);
+      {
+        const auto &nodes = bc->getPhysicalCellNodes();
+        double xmin = nodes(0, 0, 0), xmax = xmin, tmin = nodes(0, 0, 1), tmax = tmin;
+        for (int n = 1; n < nodes.dimension(1); n++)
+        {
+          xmin = std::min(xmin, nodes(0, n, 0)); xmax = std::max(xmax, nodes(0, n, 0));
+          tmin = std::min(tmin, nodes(0, n, 1)); tmax = std::max(tmax, nodes(0, n, 1));
+        }
+        CellMean cm{0.5 * (xmin + xmax), 0.5 * (tmin + tmax), (xmax - xmin) * (tmax - tmin), {}};
+        for (int i = 0; i < F; i++)
+        {
+          double s = 0; for (int p = 0; p < P; p++) s += (*wvals)(0, i, p);
+          cm.integrals.push_back({fieldPos[g[i]], s});
+        }
+        cellMeans.push_back(cm);
+      }
       for (int i = 0; i < F; i++)
         for (int j = 0; j < F; j++)
         {
@@ -164,15 +185,29 @@ namespace
         S[i + nf * j] -= s;
       }
     std::vector<double> W(nf), work(1);
-    lapack.SYGV(1, 'N', 'L', nf, S.data(), nf, M.data(), nf, W.data(), work.data(), -1, &info);
+    const char jobz = modesFile.empty() ? 'N' : 'V';   // 'V': S is overwritten by the M-orthonormal eigenvectors
+    lapack.SYGV(1, jobz, 'L', nf, S.data(), nf, M.data(), nf, W.data(), work.data(), -1, &info);
     work.resize((int)work[0]);
-    lapack.SYGV(1, 'N', 'L', nf, S.data(), nf, M.data(), nf, W.data(), work.data(), (int)work.size(), &info);
+    lapack.SYGV(1, jobz, 'L', nf, S.data(), nf, M.data(), nf, W.data(), work.data(), (int)work.size(), &info);
     TEUCHOS_TEST_FOR_EXCEPTION(info != 0, std::runtime_error, "SYGV failed, info = " << info);
     std::cout << std::setprecision(6) << "spectrum field_dofs=" << nf << " free_trace_dofs=" << nt
               << " bc_dofs=" << bcDofs.size() << " lambda_min=" << W[0] << " lambda_max=" << W[nf - 1] << "\n";
     std::cout << "spectrum lowest:";
     for (int i = 0; i < std::min(numToPrint, nf); i++) std::cout << " " << W[i];
     std::cout << "\n";
+    if (!modesFile.empty())
+    {
+      std::ofstream out(modesFile);
+      TEUCHOS_TEST_FOR_EXCEPTION(!out, std::runtime_error, "cannot write " << modesFile);
+      out << std::setprecision(12) << "mode,lambda,x,t,mean\n";
+      for (int j = 0; j < std::min(numModes, nf); j++)
+        for (const auto &cm : cellMeans)
+        {
+          double s = 0; for (const auto &e : cm.integrals) s += S[e.first + nf * j] * e.second;
+          out << j << ',' << W[j] << ',' << cm.x << ',' << cm.t << ',' << s / cm.area << '\n';
+        }
+      std::cout << "modes written=" << std::min(numModes, nf) << " file=" << modesFile << "\n";
+    }
   }
 }
 
@@ -186,6 +221,7 @@ int main(int argc, char *argv[])
   double X = 1.0, T = 1.0, b = 0.5, alpha0 = 1.0, C = 1.6, sx = -1, st = 1.0, pulseWidth = 0.12, pulseX0 = 0.3;
   string norm = "graph", weight = "const", solution = "smooth";
   bool spectrum = false;
+  string modesFile = ""; int numModes = 3;
   cmdp.setOption("p", &p, "H1 order: field Q_{p-1}, flux traces degree p (with fluxEnhancement 1)");
   cmdp.setOption("dp", &dp, "test enrichment relative to the H1 order: test Q_{p+dp}");
   cmdp.setOption("fluxEnhancement", &fluxEnhancement, "flux degree p - 1 + fluxEnhancement (1: Vlasov convention)");
@@ -201,6 +237,8 @@ int main(int argc, char *argv[])
   cmdp.setOption("pulseWidth", &pulseWidth); cmdp.setOption("pulseX0", &pulseX0);
   cmdp.setOption("spectrum", "noSpectrum", &spectrum, "field-energy spectrum (serial, dense)");
   cmdp.setOption("numEigenvalues", &numToPrint, "number of lowest eigenvalues to print");
+  cmdp.setOption("modesFile", &modesFile, "with --spectrum: write the lowest eigenmodes (cell means) to this CSV file");
+  cmdp.setOption("numModes", &numModes, "number of eigenmodes for --modesFile");
   cmdp.setOption("cubatureEnrichment", &cubatureEnrichment);
   if (cmdp.parse(argc, argv) != Teuchos::CommandLineProcessor::PARSE_SUCCESSFUL) return -1;
   if (sx < 0) sx = std::fabs(b);
@@ -287,7 +325,8 @@ int main(int argc, char *argv[])
     std::cout << std::setprecision(8) << "accuracy l2err=" << err << " l2rel=" << err / unorm << " best=" << best
               << " ratio=" << err / best << " mass_err=" << mass - massEx << " umin=" << umin << "\n";
   }
-  if (spectrum) fieldEnergySpectrum(Solution::solution(bf, mesh, bcZero, RHS::rhs(), ip), mesh, bcZero, u, numToPrint);
+  if (spectrum) fieldEnergySpectrum(Solution::solution(bf, mesh, bcZero, RHS::rhs(), ip), mesh, bcZero, u, numToPrint,
+                                    modesFile, numModes);
   }
   Camellia::finalize(false);
   return 0;
