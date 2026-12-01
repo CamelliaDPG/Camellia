@@ -374,6 +374,14 @@ makeTensorVlasovBackend(std::shared_ptr<TensorVlasovBackendState> state)
         for (size_t k = 0; k < 4; ++k)
           for (size_t i = 0; i + 1 < slab.axes()[k].vertices.size(); ++i)
           {
+            // CAMELLIA_SCORE_BANDS="x:0,u_x:5,...": only these bands (the loop's preselection); t bands only with one t cell
+            // (the solver needs a uniform t mesh; the whole-t trial covers t)
+            if (k == 1 && slab.axes()[1].vertices.size() > 2) continue;
+            if (const char *only = std::getenv("CAMELLIA_SCORE_BANDS"))
+            {
+              const std::string want = std::string(",") + only + ",", me = std::string(",") + names[k] + ":" + std::to_string(i) + ",";
+              if (want.find(me) == std::string::npos) continue;
+            }
             std::array<std::vector<double>, 4> verts;
             for (size_t m = 0; m < 4; ++m) verts[m] = slab.axes()[m].vertices;
             verts[k].insert(verts[k].begin() + long(i) + 1, 0.5 * (verts[k][i] + verts[k][i + 1]));

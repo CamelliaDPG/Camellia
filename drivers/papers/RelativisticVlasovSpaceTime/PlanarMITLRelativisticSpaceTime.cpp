@@ -899,6 +899,18 @@ Teuchos::RCP<VlasovSpaceTimeFormulation> getFormulation1D1T2V(const double c,
   Teuchos::RCP<ConfigurationSpaceFormulationMaxwell1D2V> configForm = Teuchos::rcp(new ConfigurationSpaceFormulationMaxwell1D2V(q, eps0) );
   
   MeshTopologyPtr spatialMeshTopo;
+  // PLANAR_MITL_MESH_FILE=<path> (banded-refinement loop, 11-30): explicit vertex lists, lines "x: v0 v1 ...",
+  // "ux: ...", "uz: ..." (and "tElements: n", read in main); a listed x mesh replaces the generated spatial mesh
+  {
+    std::vector<double> fileX;
+    if (const char *mf = std::getenv("PLANAR_MITL_MESH_FILE"))
+    {
+      std::ifstream in(mf); std::string line;
+      while (std::getline(in, line)) { std::stringstream ls(line); std::string key; ls >> key; if (key == "x:") { double v; while (ls >> v) fileX.push_back(v); } }
+    }
+    if (!fileX.empty()) spatialMeshTopo = MeshFactory::intervalMeshTopology(fileX);
+  }
+  if (spatialMeshTopo.is_null()) {
   // PLANAR_MITL_BAND_BISECT="d:i[,d:i...]" (banded-refinement study, 11-30): bisect cell i of direction d (0 = x, 2 = u_x,
   // 3 = u_z) of the base mesh, after numSpatialRefinements / velocityBisections and before numUniformRefinements
   auto bandCells = [](int dir) {
@@ -951,6 +963,15 @@ Teuchos::RCP<VlasovSpaceTimeFormulation> getFormulation1D1T2V(const double c,
   else
   {
     spatialMeshTopo = MeshFactory::intervalMeshTopology(x0, x0+xWidth, xElements << std::max(0, numSpatialRefinements), usePeriodicBCs);
+  }
+  } // !spatialMeshTopo
+  // PLANAR_MITL_MESH_OUT: append the x vertices (the velocity ones and tElements are written in main, before this)
+  if (const char *mo = std::getenv("PLANAR_MITL_MESH_OUT"))
+  {
+    std::vector<double> xs;
+    for (IndexType v = 0; v < spatialMeshTopo->getEntityCount(0); ++v) xs.push_back(spatialMeshTopo->getVertex(v)[0]);
+    std::sort(xs.begin(), xs.end());
+    std::ofstream out(mo, std::ios::app); out << std::setprecision(17) << "x:"; for (double v : xs) out << ' ' << v; out << "\n";
   }
   
   std::vector<double> temporalVertices(tElements + 1);
@@ -1708,6 +1729,21 @@ int main(int argc, char *argv[])
       std::sort(cells.rbegin(), cells.rend());
       for (int i : cells) if (i >= 0 && i + 1 < (int)v.size()) v.insert(v.begin() + i + 1, 0.5 * (v[i] + v[i + 1]));
     }
+    if (const char *mf = std::getenv("PLANAR_MITL_MESH_FILE"))
+    {
+      std::ifstream in(mf); std::string line; std::vector<double> ux, uz;
+      while (std::getline(in, line))
+      {
+        std::stringstream ls(line); std::string key; ls >> key; double v;
+        if (key == "ux:") while (ls >> v) ux.push_back(v);
+        if (key == "uz:") while (ls >> v) uz.push_back(v);
+        if (key == "tElements:") ls >> tElements;
+      }
+      if (!ux.empty()) velocitySpaceVertices_x = ux;
+      if (!uz.empty()) velocitySpaceVertices_y = uz;
+      if (rank == 0) std::cout << "mesh file " << mf << ": " << velocitySpaceVertices_x.size() - 1 << " x " << velocitySpaceVertices_y.size() - 1
+                               << " velocity cells, " << tElements << " t cells per slab" << std::endl;
+    }
     {
       // inflow BC resolution (InflowResolution.hpp): the relative L2 error of the inflow flux's projection onto the trace
       // space on the cathode face, on the mesh after numUniformRefinements; refined first if --inflowBCTolerance > 0
@@ -1716,6 +1752,13 @@ int main(int argc, char *argv[])
         ? PlanarMITL::refineInflow(velocitySpaceVertices_x, velocitySpaceVertices_y, inflowData, inflowBCTolerance, numUniformRefinements, 200, rank == 0)
         : PlanarMITL::inflowProjectionError(PlanarMITL::InflowResolutionDetail::bisectAll(velocitySpaceVertices_x, numUniformRefinements),
                                             PlanarMITL::InflowResolutionDetail::bisectAll(velocitySpaceVertices_y, numUniformRefinements), inflowData);
+      // PLANAR_MITL_MESH_OUT=<path>: the velocity vertices after the BC phase (and tElements)
+      if (const char *mo = std::getenv("PLANAR_MITL_MESH_OUT"); mo && rank == 0)
+      {
+        std::ofstream out(mo); out << std::setprecision(17);
+        out << "ux:"; for (double v : velocitySpaceVertices_x) out << ' ' << v; out << "\nuz:"; for (double v : velocitySpaceVertices_y) out << ' ' << v;
+        out << "\ntElements: " << tElements << "\nbcError: " << e << "\n";
+      }
       if (rank == 0) std::cout << "inflow BC resolution: relative L2 error of the inflow trace " << e << " on " << velocitySpaceVertices_x.size() - 1
                                << " x " << velocitySpaceVertices_y.size() - 1 << " base velocity cells (after " << numUniformRefinements
                                << " uniform refinements)" << std::endl;
