@@ -334,8 +334,12 @@ makeTensorVlasovBackend(std::shared_ptr<TensorVlasovBackendState> state)
     // score it against this solution (CoarseScore: rho = 1 - J_fine(u_fine) / J_fine(P u_coarse)).  Linear solves only;
     // nothing feeds back.  The log line before each score names the direction.
     // CAMELLIA_SCORE_FROZEN_SUBSTEP=k: score only at substep k of each slab (1-based)
+    // =last: the substep the fixed point will stop after -- its change already below the fixed-point tolerance (past
+    // the minimum), or the substep cap CAMELLIA_SCORE_MAX_SUBSTEPS (default 10) reached
     const char *fzSub = std::getenv("CAMELLIA_SCORE_FROZEN_SUBSTEP");
-    const bool scoreThisSubstep = !fzSub || std::atoi(fzSub) == substep + 1;
+    const int maxSub = std::getenv("CAMELLIA_SCORE_MAX_SUBSTEPS") ? std::atoi(std::getenv("CAMELLIA_SCORE_MAX_SUBSTEPS")) : 10;
+    const bool lastSubstep = (substep >= 1 && change < form.fixedPointTolerance()) || substep + 1 >= maxSub;
+    const bool scoreThisSubstep = !fzSub || (std::string(fzSub) == "last" ? lastSubstep : std::atoi(fzSub) == substep + 1);
     if (const char *fz = std::getenv("CAMELLIA_SCORE_FROZEN"); fz && std::atoi(fz) != 0 && scoreThisSubstep)
     {
       const auto coarseDump = slab.scoreDump();
