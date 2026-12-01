@@ -866,7 +866,8 @@ Teuchos::RCP<VlasovSpaceTimeFormulation> getFormulation1D1T2V(const double c,
                                                               const double L2WeightGraphTransportScale,
                                                               const std::vector<double> &L2WeightGraphAccelerationBounds,
                                                               const bool separableGraphTestNorm = false,
-                                                              const int numSpatialRefinements = 0)
+                                                              const int numSpatialRefinements = 0,
+                                                              const bool L2WeightGraphInheritFromBaseMesh = false)
 {
   Teuchos::RCP<ConfigurationSpaceFormulationMaxwell1D2V> configForm = Teuchos::rcp(new ConfigurationSpaceFormulationMaxwell1D2V(q, eps0) );
   
@@ -908,7 +909,17 @@ Teuchos::RCP<VlasovSpaceTimeFormulation> getFormulation1D1T2V(const double c,
   Teuchos::RCP<VlasovSpaceTimeFormulation> form;
   
   EBasisFamily basisFamily = useSerendipity ? BASIS_FAMILY_SERENDIPITY : BASIS_FAMILY_HIERARCHICAL;
-    
+
+  // inherited weight: the transport-scale weight (and separable scales) of each cell are those of its base-mesh cell
+  // (the mesh before numUniformRefinements), so the test norm does not change under the uniform refinements
+  std::vector<std::vector<double>> referenceVertices;
+  if (L2WeightGraphInheritFromBaseMesh)
+  {
+    std::set<double> xs;
+    for (IndexType v=0; v<spatialMeshTopo->getEntityCount(0); v++) xs.insert(spatialMeshTopo->getVertex(v)[0]);
+    referenceVertices = {std::vector<double>(xs.begin(), xs.end()), temporalVertices, velocitySpaceVertices_x, velocitySpaceVertices_y};
+  }
+
   form = Teuchos::rcp(new RelativisticVlasovSpaceTimeFormulation(c, q, m, configForm, spatialMeshTopo,
                                                                  temporalVertices,
                                                                  velocitySpaceVertices_x,
@@ -924,7 +935,8 @@ Teuchos::RCP<VlasovSpaceTimeFormulation> getFormulation1D1T2V(const double c,
                                                                  L2WeightGraphMeshScale,
                                                                  L2WeightGraphDirectionScales,
                                                                  L2WeightGraphTransportScale,
-                                                                 L2WeightGraphAccelerationBounds, separableGraphTestNorm));
+                                                                 L2WeightGraphAccelerationBounds, separableGraphTestNorm,
+                                                                 referenceVertices));
   if (gEnforcePositivity)
   {
     form->setProximalGalerkinParameters(gProximalGalerkinAlpha0, gProximalGalerkinAlphaMultiplier);
@@ -1085,7 +1097,12 @@ int main(int argc, char *argv[])
                    "|beta . grad w|^2 (no cross terms; exactly invertible element Grams).  Needs --L2WeightGraphAccelerationBounds.");
     cmdp.setOption("L2WeightGraphAccelerationBounds", &L2WeightGraphAccelerationBoundsString,
                    "Comma-separated bounds on |a| in the velocity directions (u_x, u_y), for L2WeightGraphTransportScale; omitted ones are zero.");
-    
+    bool L2WeightGraphInheritFromBaseMesh = false;
+    cmdp.setOption("L2WeightGraphInheritFromBaseMesh", "L2WeightGraphFromOwnCell", &L2WeightGraphInheritFromBaseMesh,
+                   "With L2WeightGraphTransportScale: evaluate the weight (and the separable scales) on each cell's base-mesh cell, "
+                   "the mesh before numUniformRefinements (per slab and substep in t), so the test norm does not change under "
+                   "the uniform refinements (inherited weight)");
+
     // proper velocity domain, specified as fraction of speed of light:
     double beta0                = -0.995; // negative: electrons turned around by the magnetic field can return to the cathode
     double betaMax              = 0.995;
@@ -1482,7 +1499,7 @@ int main(int argc, char *argv[])
                                      useSerendipityBasis, useGeometricGradedSpatialMesh, numUniformRefinements,
                                      L2WeightGraphMeshScale, L2WeightGraphDirectionScales,
                                      L2WeightGraphTransportScale, L2WeightGraphAccelerationBounds, separableGraphTestNorm,
-                                     numSpatialRefinements);
+                                     numSpatialRefinements, L2WeightGraphInheritFromBaseMesh);
     form->setEnforceQuasiNeutrality(enforceQuasiNeutrality);
     timing.logDuration("formulation_setup", timing.elapsedSince(timingFormulationSetupStart), timingMeshStats(form));
 
@@ -1686,6 +1703,7 @@ int main(int argc, char *argv[])
       {
         suffix << "_transportScale" << L2WeightGraphTransportScale;
         for (double bound : L2WeightGraphAccelerationBounds) suffix << "_a" << bound;
+        if (L2WeightGraphInheritFromBaseMesh) suffix << "_inherited";
       }
     }
     

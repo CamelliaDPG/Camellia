@@ -544,9 +544,11 @@ Teuchos::RCP<VlasovSpaceTimeFormulation> RelativisticVlasovSpaceTimeFormulation:
   auto rootSpatialMeshTopology = MeshFactory::rootMeshTopologyCopy(spatialMeshTopology());
   
   auto nextConfigurationFormulation = configurationSpaceFormulation()->newInstance();
-  // the reference grid's time vertices belong to this slab: the next slab's cells use their own extent in t
+  // the reference grid's time vertices belong to this slab: if it has any, the next slab's reference in t is its own base
+  // temporal mesh (before numUniformRefinements), as for the first slab; an empty time direction stays empty
   auto referenceVerticesForNextSlab = _testSpaceL2WeightReferenceVertices;
-  if (!referenceVerticesForNextSlab.empty()) referenceVerticesForNextSlab[this->spaceDim()].clear();
+  if (!referenceVerticesForNextSlab.empty() && !referenceVerticesForNextSlab[this->spaceDim()].empty())
+    referenceVerticesForNextSlab[this->spaceDim()] = temporalVertices;
   auto nextSlabForm = Teuchos::rcp(new RelativisticVlasovSpaceTimeFormulation(_c, q(), m(), nextConfigurationFormulation, rootSpatialMeshTopology,
                                                                               temporalVertices, velocitySpaceVertices_x(), velocitySpaceVertices_y(), velocitySpaceVertices_z(),
                                                                               H1Order(), delta_k(), numUniformRefinements(),

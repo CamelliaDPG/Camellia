@@ -39,7 +39,8 @@ protected:
   // If nonempty: per phase-space direction (x_1..x_s, t, u_1..u_v), the vertices of a reference tensor grid.  The
   // transport-scale weight and the separable-norm scales of a cell K are then evaluated on the reference cell containing
   // K's center (an empty direction uses K's own extent), so the test norm does not change when cells are refined below
-  // the reference grid ("inherited" weight).
+  // the reference grid ("inherited" weight).  nextTimeSlab() replaces a nonempty time direction by the next slab's base
+  // temporal vertices.
   const std::vector<std::vector<double>> _testSpaceL2WeightReferenceVertices;
   const TestSpaceInnerProduct _testSpaceInnerProduct;
   
