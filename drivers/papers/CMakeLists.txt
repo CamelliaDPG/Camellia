@@ -22,3 +22,8 @@ if (BUILD_VlasovPoissonSpaceTime)
   add_subdirectory(VlasovPoissonSpaceTime)
 endif(BUILD_VlasovPoissonSpaceTime)
 
+
+option(BUILD_SeparableGraphNorm "Build drivers in SeparableGraphNorm directory" ON)
+if (BUILD_SeparableGraphNorm)
+  add_subdirectory(SeparableGraphNorm)
+endif(BUILD_SeparableGraphNorm)
