@@ -4,6 +4,7 @@
 
 #include "Camellia.h"
 #include "../../PlanarMITL/PlanarMITLCommon.hpp"
+#include "../../PlanarMITL/InflowResolution.hpp"
 #include "../../PlanarMITL/ConventionalComparison.hpp"
 #ifdef CAMELLIA_TT_VLASOV
 #include "../../pulse/PlanarMITLBoba/TensorVlasovBackend.hpp"
@@ -1309,6 +1310,11 @@ int main(int argc, char *argv[])
     cmdp.setOption("velocityCoreWidthFactor", &velocityCoreWidthFactor, "graded velocity mesh: core element width, in units of sigma");
     cmdp.setOption("velocityCoreHalfWidthFactor", &velocityCoreHalfWidthFactor, "graded velocity mesh: half-width of the uniform core around the beam, in units of sigma");
     int velocityBisectionsX = 0, velocityBisectionsY = 0;
+    double inflowBCTolerance = 0;
+    cmdp.setOption("inflowBCTolerance", &inflowBCTolerance,
+                   "resolve the inflow BC by the trace space first: bisect single velocity bands (greedy, largest error reduction per "
+                   "added cell) until the relative L2 projection error of the inflow flux onto the trace space is at most this (0: "
+                   "report the error only)");
     cmdp.setOption("velocityBisectionsX", &velocityBisectionsX, "bisect every u_x cell of the velocity mesh this many times (one-direction h refinement; before numUniformRefinements)");
     cmdp.setOption("velocityBisectionsY", &velocityBisectionsY, "bisect every u_y (u_z) cell of the velocity mesh this many times (one-direction h refinement; before numUniformRefinements)");
     cmdp.setOption("velocityGrowthRatio", &velocityGrowthRatio, "graded velocity mesh: geometric growth ratio of element widths outside the core");
@@ -1701,6 +1707,18 @@ int main(int argc, char *argv[])
       }
       std::sort(cells.rbegin(), cells.rend());
       for (int i : cells) if (i >= 0 && i + 1 < (int)v.size()) v.insert(v.begin() + i + 1, 0.5 * (v[i] + v[i + 1]));
+    }
+    {
+      // inflow BC resolution (InflowResolution.hpp): the relative L2 error of the inflow flux's projection onto the trace
+      // space on the cathode face, on the mesh after numUniformRefinements; refined first if --inflowBCTolerance > 0
+      PlanarMITL::InflowData inflowData; inflowData.u0 = ux0; inflowData.sigma = sigma; inflowData.c = cScaled; inflowData.p = H1Order;
+      const double e = inflowBCTolerance > 0
+        ? PlanarMITL::refineInflow(velocitySpaceVertices_x, velocitySpaceVertices_y, inflowData, inflowBCTolerance, numUniformRefinements, 200, rank == 0)
+        : PlanarMITL::inflowProjectionError(PlanarMITL::InflowResolutionDetail::bisectAll(velocitySpaceVertices_x, numUniformRefinements),
+                                            PlanarMITL::InflowResolutionDetail::bisectAll(velocitySpaceVertices_y, numUniformRefinements), inflowData);
+      if (rank == 0) std::cout << "inflow BC resolution: relative L2 error of the inflow trace " << e << " on " << velocitySpaceVertices_x.size() - 1
+                               << " x " << velocitySpaceVertices_y.size() - 1 << " base velocity cells (after " << numUniformRefinements
+                               << " uniform refinements)" << std::endl;
     }
     const int vxElements = int(velocitySpaceVertices_x.size()) - 1;
     const int vyElements = int(velocitySpaceVertices_y.size()) - 1;
