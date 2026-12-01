@@ -204,6 +204,38 @@ def enrichment_small_gamma(lines):
     return t, lt, worst
 
 
+def transverse_rate(lines):
+    """lambda_min (factor per halving) of the separable norm with a constant weight: rows (p, alpha), columns n; and the
+    predicted factor 2^{2p/(p+1)}."""
+    rows, ns = [], []
+    for l in lines:
+        if l.startswith('# lowest mode'):
+            break
+        if l.startswith('#') or not l.strip():
+            continue
+        head, rest = [x.strip() for x in l.split('|')]
+        p, a = [h.split('=')[1] for h in head.split()]
+        vals = re.findall(r'n=(\d+): (\S+) \((\S+)\)', rest)
+        for n, _, _ in vals:
+            if n not in ns:
+                ns.append(n)
+        rows.append((p, a, {n: (lam, f) for n, lam, f in vals}))
+    ns.sort(key=int)
+    out = [r'\begin{tabular}{ll' + 'c' * len(ns) + 'c}', r'\toprule',
+           r'$p$ & $\alpha$ & ' + ' & '.join(f'$n={n}$' for n in ns) + r' & $2^{2p/(p+1)}$\\', r'\midrule']
+    for p, a, d in rows:
+        cells = []
+        for n in ns:
+            if n in d:
+                lam, f = d[n]
+                cells.append(sci(float(lam)) + ('' if f == '-' else f' ({f})'))
+            else:
+                cells.append('--')
+        out.append(f'${p}$ & ${a}$ & ' + ' & '.join(cells) + f" & {2 ** (2 * int(p) / (int(p) + 1)):.2f}" + r'\\')
+    out += [r'\bottomrule', r'\end{tabular}']
+    return out
+
+
 def preconditioner(lines):
     """Three tabulars: 2D transport-scale kappa (rows b, C; columns p), 2D constant-weight kappa (rows p; columns gamma),
     4D kappa and PCG iterations (rows weight; columns p)."""
@@ -288,6 +320,9 @@ if __name__ == '__main__':
         lines = read(results, name)
         if lines:
             write(name, fn(lines))
+    path = os.path.join(results, 'run_transverse_rate', 'summary.txt')
+    if os.path.exists(path):
+        write('run_transverse_rate', transverse_rate([l.rstrip('\n') for l in open(path)]))
     path = os.path.join(results, 'run_preconditioner', 'summary.txt')
     if os.path.exists(path):
         t1, t2, t3 = preconditioner([l.rstrip('\n') for l in open(path)])
