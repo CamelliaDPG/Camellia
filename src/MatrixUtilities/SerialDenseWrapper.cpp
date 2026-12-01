@@ -465,7 +465,6 @@ namespace Camellia {
     {
       int maxCols = static_cast<int>(A0.getLocalMaxNumRowEntries());
       Camellia::FieldContainer<int> localColIDs(maxCols); // upper bound on columns for any row
-      Camellia::FieldContainer<double> values(maxCols);
       
       auto rowGidsView = A0.getRowMap()->getMyGlobalIndices();
       auto colGidsView = A0.getColMap()->getMyGlobalIndices();
@@ -486,7 +485,7 @@ namespace Camellia {
         for (int colOrdinal=0; colOrdinal < numRowEntries; colOrdinal++)
         {
           auto gCol = tColGIDs(colOrdinal);
-          A_fc(static_cast<int>(gRow),static_cast<int>(gCol)) = values(colOrdinal);
+          A_fc(static_cast<int>(gRow),static_cast<int>(gCol)) = tValues(colOrdinal);
         }
       }
     }
