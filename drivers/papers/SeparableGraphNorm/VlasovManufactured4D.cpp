@@ -22,6 +22,7 @@
 #include "CubatureFactory.h"
 #include "MonomialFunctions.h"
 #include "RelativisticVlasovSpaceTimeFormulation.h"
+#include "GramStudy.hpp"
 
 #include <Kokkos_Core.hpp>
 #include <Teuchos_GlobalMPISession.hpp>
@@ -83,6 +84,7 @@ int main(int argc, char *argv[])
   double alpha = 1, alphaTransportScale = 0;
   string accelerationBounds = "auto", inheritFrom = "";
   bool separableTestNorm = false, serendipity = false;
+  bool gramStudy = false, gramStudyOnly = false, gramSelfCheck = false; int gramStudyCells = 8; double gramTol = 1e-8;
   Teuchos::CommandLineProcessor cmd(false, true);
   cmd.setDocString("Manufactured relativistic Vlasov transport (quadratic bubble product) in prescribed constant fields.\n");
   cmd.setOption("nx", &nx); cmd.setOption("nt", &nt); cmd.setOption("nux", &nux); cmd.setOption("nuz", &nuz);
@@ -100,9 +102,14 @@ int main(int argc, char *argv[])
                 "nx,nt,nux,nuz of a uniform reference grid: evaluate the transport-scale weight and separable scales on its cells");
   cmd.setOption("separableTestNorm", "graphTestNorm", &separableTestNorm, "separable graph norm (needs alphaTransportScale)");
   cmd.setOption("serendipity", "fullTensor", &serendipity, "Serendipity bases (production) or full tensor-product bases");
+  cmd.setOption("gramStudy", "noGramStudy", &gramStudy, "question G: kappa(G_sep^-1 G_graph) and PCG iterations on sampled cells");
+  cmd.setOption("gramStudyOnly", "solveToo", &gramStudyOnly, "with --gramStudy: skip the solve");
+  cmd.setOption("gramStudyCells", &gramStudyCells, "cells for --gramStudy (evenly spaced through the cell list; <= 0: all)");
+  cmd.setOption("gramTol", &gramTol, "PCG reduction of the preconditioned residual");
+  cmd.setOption("gramSelfCheck", "noGramSelfCheck", &gramSelfCheck, "use the graph IP for both (kappa = 1)");
   if (cmd.parse(argc, argv) != Teuchos::CommandLineProcessor::PARSE_SUCCESSFUL) return -1;
   TEUCHOS_TEST_FOR_EXCEPTION(Teuchos::GlobalMPISession::getNProc() != 1, std::invalid_argument, "one MPI rank");
-  TEUCHOS_TEST_FOR_EXCEPTION(separableTestNorm && !(alphaTransportScale > 0), std::invalid_argument, "separable norm needs alphaTransportScale");
+  TEUCHOS_TEST_FOR_EXCEPTION(separableTestNorm && !(alphaTransportScale > 0) && !gramStudyOnly, std::invalid_argument, "separable norm needs alphaTransportScale");
   TEUCHOS_TEST_FOR_EXCEPTION(quadratureDegree < 2 * (p + dp) || sampleDegree < 2 * std::max(2, p - 1), std::invalid_argument,
                              "underintegrated bilinear form or error quadrature");
 
@@ -146,6 +153,22 @@ int main(int argc, char *argv[])
 
   auto solution = form.vlasovSolution();
   auto mesh = solution->mesh();
+  if (gramStudy)
+  {
+    // question G: the formulation with the other test norm (same weight, scales and mesh) supplies the second IP
+    RelativisticVlasovSpaceTimeFormulation other(c, qOverM, 1, fields, spatial, vertices[1], vertices[2], vertices[3], {}, p, dp, 0,
+        RelativisticVlasovSpaceTimeFormulation::GraphTestSpaceInnerProduct, alpha,
+        serendipity ? BASIS_FAMILY_SERENDIPITY : BASIS_FAMILY_HIERARCHICAL, 0, false,
+        0.0, {}, alphaTransportScale, bounds, !separableTestNorm, reference);
+    IPPtr ipThis = solution->ip(), ipOther = other.vlasovSolution()->ip();
+    IPPtr ipGraph = separableTestNorm ? ipOther : ipThis, ipSep = separableTestNorm ? ipThis : ipOther;
+    if (gramSelfCheck) ipSep = ipGraph;   // sanity check: kappa = 1, one PCG iteration
+    const auto cell = *mesh->getActiveCellIDsGlobal().begin();
+    const int enrichment = std::max(0, quadratureDegree - BasisCache::basisCacheForCell(mesh, cell, true)->cubatureDegree());
+    SeparableGraphNorm::gramPreconditionerStudy(mesh, ipGraph, ipSep, gramStudyCells, gramTol, enrichment);
+  }
+  if (!gramStudyOnly)
+  {
   auto bc = BC::bc();
   bc->addDirichlet(form.t_n_hat(), SpatialFilter::allSpace(), Function::zero());
   solution->setBC(bc);
@@ -222,6 +245,7 @@ int main(int argc, char *argv[])
   std::cout << std::setprecision(12) << "result relative_exact_l2_error=" << std::sqrt(error2 / norm2)
             << " f_l2_norm=" << std::sqrt(fNorm2) << " f_integral=" << fIntegral << " dofs=" << mesh->numGlobalDofs()
             << " setup_seconds=" << setupSeconds << " solve_seconds=" << solveSeconds << " total_seconds=" << elapsed(start) << "\n";
+  } // !gramStudyOnly
   }
   Camellia::finalize(false);
   return 0;

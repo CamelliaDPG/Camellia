@@ -32,6 +32,7 @@
 #include "ConvectionFormulation.h"
 #include "GlobalDofAssignment.h"
 #include "SerialDenseWrapper.h"
+#include "GramStudy.hpp"
 
 #include <Kokkos_Core.hpp>
 #include <Teuchos_GlobalMPISession.hpp>
@@ -221,6 +222,7 @@ int main(int argc, char *argv[])
   double X = 1.0, T = 1.0, b = 0.5, alpha0 = 1.0, C = 1.6, sx = -1, st = 1.0, pulseWidth = 0.12, pulseX0 = 0.3;
   string norm = "graph", weight = "const", solution = "smooth";
   bool spectrum = false;
+  bool gramStudy = false; int gramStudyCells = 4; double gramTol = 1e-8;
   string modesFile = ""; int numModes = 3;
   cmdp.setOption("p", &p, "H1 order: field Q_{p-1}, flux traces degree p (with fluxEnhancement 1)");
   cmdp.setOption("dp", &dp, "test enrichment relative to the H1 order: test Q_{p+dp}");
@@ -239,6 +241,9 @@ int main(int argc, char *argv[])
   cmdp.setOption("numEigenvalues", &numToPrint, "number of lowest eigenvalues to print");
   cmdp.setOption("modesFile", &modesFile, "with --spectrum: write the lowest eigenmodes (cell means) to this CSV file");
   cmdp.setOption("numModes", &numModes, "number of eigenmodes for --modesFile");
+  cmdp.setOption("gramStudy", "noGramStudy", &gramStudy, "question G: kappa(G_sep^-1 G_graph) and PCG iterations per cell");
+  cmdp.setOption("gramStudyCells", &gramStudyCells, "cells for --gramStudy (evenly spaced; <= 0: all)");
+  cmdp.setOption("gramTol", &gramTol, "PCG reduction of the preconditioned residual for --gramStudy");
   cmdp.setOption("cubatureEnrichment", &cubatureEnrichment);
   if (cmdp.parse(argc, argv) != Teuchos::CommandLineProcessor::PARSE_SUCCESSFUL) return -1;
   if (sx < 0) sx = std::fabs(b);
@@ -262,6 +267,14 @@ int main(int argc, char *argv[])
   ip->addTerm(sqrtAlpha * v);
   if (norm == "graph") ip->addTerm(betaFn * v->grad());
   else if (norm == "separable") { ip->addTerm(sx * v->dx()); ip->addTerm(st * v->dy()); }
+  if (gramStudy)
+  {
+    // question G: graph-norm Gram vs the separable Gram as its preconditioner, on the same weight and test space
+    IPPtr ipGraph = IP::ip(), ipSep = IP::ip();
+    ipGraph->addTerm(sqrtAlpha * v); ipGraph->addTerm(betaFn * v->grad());
+    ipSep->addTerm(sqrtAlpha * v); ipSep->addTerm(sx * v->dx()); ipSep->addTerm(st * v->dy());
+    SeparableGraphNorm::gramPreconditionerStudy(mesh, ipGraph, ipSep, gramStudyCells, gramTol, cubatureEnrichment);
+  }
 
   // exact solution and source s = beta . grad u
   std::function<double(double, double)> ue, se;
