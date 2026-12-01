@@ -1,0 +1,162 @@
+#!/usr/bin/env python3
+"""LaTeX table bodies (tabular environments) for the separable-graph-norm paper, from the run_*.sh summaries.
+
+Usage: make_tables.py RESULTS_DIR OUT_DIR
+  RESULTS_DIR contains run_exact_law/, run_spectrum_vs_h/, run_enrichment/, run_accuracy/, run_vlasov4d_weights/,
+  each with the summary.txt written by the script of that name.  Writes OUT_DIR/<table>.tex for every summary found.
+Standard library only.
+"""
+import os, re, sys
+
+NORM = {'graph': 'graph', 'separable': r'graph$\oplus$', 'l2': r'$L^2$'}
+WEIGHT = {'const': 'constant', 'ts': 'transport-scale', 'inherit': 'inherited'}
+
+
+def sci(x):
+    m, e = f"{x:.1e}".split('e')
+    return f"${m}\\cdot10^{{{int(e)}}}$"
+
+
+def dec(x, nd=3):
+    s = f"{x:.{nd}f}"
+    return s[1:] if s.startswith('0.') else s
+
+
+def read(results, name):
+    path = os.path.join(results, name, 'summary.txt')
+    if not os.path.exists(path):
+        return None
+    return [l.rstrip('\n') for l in open(path) if l.strip() and not l.startswith('#')]
+
+
+def exact_law(lines):
+    label = {'sq': r'$(0.5,1)$, $(0,1)^2$', 'half': r'$(0.5,1)$, $(0,1)\times(0,\tfrac12)$', 'fast': r'$(2,1)$, $(0,1)^2$',
+             'wide': r'$(0.25,1)$, $(0,2)\times(0,1)$', 'diag': r'$(1,1)$, $(0,1)^2$'}
+    out = [r'\begin{tabular}{lcccccc}', r'\toprule',
+           r'$\bbeta$, domain & $\tau_{\max}$ & $\mu$ & $\alpha=0.1$ & $\alpha=1$ & $\alpha=10$ & $\alpha=100$\\', r'\midrule']
+    for l in lines:
+        head, rest = l.split('|')
+        tag, b, X, T, tau, mu = head.split()
+        pairs = re.findall(r'a=\S+: ([0-9.]+) / ([0-9.]+)', rest)
+        out.append(f"{label[tag]} & {float(tau):g} & {float(mu):.3f} & " +
+                   " & ".join(f"{dec(float(c),4)} / {dec(float(p),4)}" for c, p in pairs) + r'\\')
+    out += [r'\bottomrule', r'\end{tabular}']
+    return out
+
+
+def spectrum(lines):
+    rows = []
+    for l in lines:
+        head, rest = l.split('|')
+        norm, w = head.split()
+        vals = re.findall(r'n=(\d+): (\S+) (\S+)', rest)
+        rows.append((norm, w, vals))
+    ns = [v[0] for v in rows[0][2]]
+    out = [r'\begin{tabular}{l' + 'c' * len(ns) + 'c}', r'\toprule',
+           'norm, weight & ' + ' & '.join(f'$n={n}$' for n in ns) + r' & $\lambda_{\max}$, $n=' + ns[-1] + r'$\\', r'\midrule']
+    for norm, w, vals in rows:
+        out.append(f"{NORM[norm]}, {WEIGHT[w]} & " + ' & '.join(sci(float(v[1])) for v in vals) +
+                   f" & {float(vals[-1][2]):.3g}" + r'\\')
+    out += [r'\bottomrule', r'\end{tabular}']
+    return out
+
+
+def enrichment(lines):
+    data = {}
+    gammas = []
+    for l in lines:
+        head, ideal, ratios = [s.strip() for s in l.split('|')]
+        norm, p, g = head.split()
+        p = int(p.split('=')[1]); g = g.split('=')[1]
+        if g not in gammas:
+            gammas.append(g)
+        data[(norm, p, g)] = (float(ideal), [float(r) for r in ratios.split()])
+    ps = sorted({k[1] for k in data})
+    out = [r'\begin{tabular}{llccccc}', r'\toprule',
+           r' & & \multicolumn{5}{c}{dimensionless weight $\gamma=\alpha h^2/|\bbeta|^2$}\\ \cmidrule(l){3-7}',
+           r'test norm, $H^1$ order & & ' + ' & '.join(f'${g}$' for g in gammas) + r'\\']
+    for norm, dps in [('graph', [1, 2, 3, 4]), ('separable', [1, 2])]:
+        for p in ps:
+            out.append(r'\midrule')
+            out.append(f"{NORM[norm]}, $p={p}$ & ideal $\\lambda_{{\\min}}$ & " +
+                       ' & '.join(sci(data[(norm, p, g)][0]) for g in gammas) + r'\\')
+            for j, dp in enumerate(dps):
+                cells = []
+                for g in gammas:
+                    r = data[(norm, p, g)][1][j]
+                    s = dec(r) if r < 0.9995 else '1.00'
+                    cells.append(f'\\textbf{{{s}}}' if r < 0.95 else s)
+                out.append(f" & ratio, $\\Delta p={dp}$ & " + ' & '.join(cells) + r'\\')
+    out += [r'\bottomrule', r'\end{tabular}']
+    return out
+
+
+def accuracy(lines):
+    pulse, smooth, mode = [], [], None
+    for l in lines:
+        if l.startswith('# pulse'):
+            mode = pulse; continue
+        if l.startswith('# smooth'):
+            mode = smooth; continue
+        if mode is not None and l.strip():
+            mode.append(l)
+    def label(head):
+        norm, w, a = head.split()
+        if w == 'const':
+            return f"{NORM[norm]}, $\\alpha={float(a):g}$"
+        return f"{NORM[norm]}, {WEIGHT[w]}"
+    pt = [r'\begin{tabular}{lcccccc}', r'\toprule',
+          r'norm, weight & base $4\times4$ & $x$ bisected & $t$ bisected & both & both twice & $64\times64$\\', r'\midrule']
+    for l in pulse:
+        head, rest = l.split('|')
+        vals = re.findall(r'\S+: (\S+) \((\S+)\)', rest)
+        def cell(e, r):
+            e = float(e)
+            es = dec(e) if e >= 1e-2 else (dec(e, 4) if e >= 1e-3 else f"{e:.1e}")
+            return f"{es} ({float(r):.2f})"
+        pt.append(label(head) + ' & ' + ' & '.join(cell(e, r) for e, r in vals) + r'\\')
+    pt += [r'\bottomrule', r'\end{tabular}']
+    st = [r'\begin{tabular}{lcccc}', r'\toprule',
+          r'norm, weight & $n=4$ & $n=8$ & $n=16$ & $n=32$\\', r'\midrule']
+    for l in smooth:
+        head, rest = l.split('|')
+        vals = re.findall(r'n=\d+: (\S+) \((\S+)\)', rest)
+        st.append(label(head) + ' & ' + ' & '.join(f"{sci(float(e))} ({float(r):.3f})" for e, r in vals) + r'\\')
+    st += [r'\bottomrule', r'\end{tabular}']
+    return pt, st
+
+
+def vlasov4d(lines):
+    label = {'grapha1': r'graph, $\alpha=1$', 'grapha1e2': r'graph, $\alpha=10^2$', 'grapha1e4': r'graph, $\alpha=10^4$',
+             'graphC0.1': r'graph, transport-scale $C=0.1$', 'graphC1.6': r'graph, transport-scale $C=1.6$',
+             'sepC0.1': r'graph$\oplus$, transport-scale $C=0.1$', 'sepC1.6': r'graph$\oplus$, transport-scale $C=1.6$',
+             'graphC1.6inh': r'graph, inherited $C=1.6$', 'sepC1.6inh': r'graph$\oplus$, inherited $C=1.6$'}
+    out = [r'\begin{tabular}{lccccc}', r'\toprule',
+           r'norm, weight & base & $x$ bisected & $t$ bisected & $u_x$ bisected & $u_z$ bisected\\', r'\midrule']
+    for l in lines:
+        head, rest = l.split('|')
+        vals = re.findall(r'\S+=(\S*)', rest)
+        out.append(label.get(head.strip(), head.strip()) + ' & ' +
+                   ' & '.join(dec(float(v), 4) if v else '--' for v in vals) + r'\\')
+    out += [r'\bottomrule', r'\end{tabular}']
+    return out
+
+
+if __name__ == '__main__':
+    results, outdir = sys.argv[1], sys.argv[2]
+    os.makedirs(outdir, exist_ok=True)
+    def write(name, body):
+        with open(os.path.join(outdir, name + '.tex'), 'w') as f:
+            f.write(f"% generated by drivers/papers/SeparableGraphNorm/make_tables.py from {name} results; do not edit\n")
+            f.write('\n'.join(body) + '\n')
+        print('wrote', name)
+    for name, fn in [('run_exact_law', exact_law), ('run_spectrum_vs_h', spectrum), ('run_enrichment', enrichment),
+                     ('run_vlasov4d_weights', vlasov4d)]:
+        lines = read(results, name)
+        if lines:
+            write(name, fn(lines))
+    path = os.path.join(results, 'run_accuracy', 'summary.txt')
+    if os.path.exists(path):
+        pulse, smooth = accuracy([l.rstrip('\n') for l in open(path)])
+        write('run_accuracy_pulse', pulse)
+        write('run_accuracy_smooth', smooth)

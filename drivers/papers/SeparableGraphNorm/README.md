@@ -13,7 +13,11 @@ It reports the exact relative L^2 error, the L^2 best-approximation error and th
 | `run_spectrum_vs_h.sh`  | field-energy spectrum under refinement        |
 | `run_enrichment.sh`     | practical vs ideal (enrichment dp)            |
 | `run_accuracy.sh`       | pulse accuracy and smooth-solution rates      |
+| `run_transverse_rate.sh` | separable norm, constant weight: lambda_min under refinement (conjecture) |
 | `run_vlasov4d_weights.sh` | 4D phase-space weight table (`EXE=.../VlasovManufactured4D`) |
+
+`make_tables.py RESULTS OUT` turns the `summary.txt` files under `RESULTS/<script>/` into the LaTeX tables the paper
+`\input`s (`OUT/<script>.tex`; standard-library Python).
 
 `VlasovManufactured4D` is the conventional backend of the matched prescribed-field MITL comparison (ported from the
 `boba-planar-mitl-amen` branch, `drivers/PlanarMITL/ComparisonProblem.hpp` / `ConventionalComparison.hpp`), reduced to
