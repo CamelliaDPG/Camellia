@@ -71,6 +71,7 @@ def enrichment(lines):
         if g not in gammas:
             gammas.append(g)
         data[(norm, p, g)] = (float(ideal), [float(r) for r in ratios.split()])
+    gammas.sort(key=float, reverse=True)   # largest gamma first, as in the small-gamma table
     ps = sorted({k[1] for k in data})
     out = [r'\begin{tabular}{llccccc}', r'\toprule',
            r' & & \multicolumn{5}{c}{dimensionless weight $\gamma=\alpha h^2/|\bbeta|^2$}\\ \cmidrule(l){3-7}',
