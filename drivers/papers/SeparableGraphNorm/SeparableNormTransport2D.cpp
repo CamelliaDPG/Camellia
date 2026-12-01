@@ -190,7 +190,7 @@ namespace
     work.resize((int)work[0]);
     lapack.SYGV(1, jobz, 'L', nf, S.data(), nf, M.data(), nf, W.data(), work.data(), (int)work.size(), &info);
     TEUCHOS_TEST_FOR_EXCEPTION(info != 0, std::runtime_error, "SYGV failed, info = " << info);
-    std::cout << std::setprecision(6) << "spectrum field_dofs=" << nf << " free_trace_dofs=" << nt
+    std::cout << std::setprecision(12) << "spectrum field_dofs=" << nf << " free_trace_dofs=" << nt
               << " bc_dofs=" << bcDofs.size() << " lambda_min=" << W[0] << " lambda_max=" << W[nf - 1] << "\n";
     std::cout << "spectrum lowest:";
     for (int i = 0; i < std::min(numToPrint, nf); i++) std::cout << " " << W[i];

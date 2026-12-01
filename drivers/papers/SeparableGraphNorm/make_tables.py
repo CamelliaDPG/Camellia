@@ -184,7 +184,7 @@ def enrichment_small_gamma(lines):
             t.append(r'\midrule')
             if norm == 'graph':
                 ideal = ' & '.join(f"{data[(norm, pp, g)][0]:.7f}" for g in gammas)
-                t.append(f"{NORM[norm]}, $p={pp}$ & ideal $\\mu/(\\mu+\\alpha)$ & " + ideal + r'\\')
+                t.append(f"{NORM[norm]}, $p={pp}$ & ideal $\\lambda_{{\\min}}$ & " + ideal + r'\\')
             else:
                 ideal = ' & '.join(sci(data[(norm, pp, g)][0]) for g in gammas)
                 t.append(f"{NORM[norm]}, $p={pp}$ & ideal $\\lambda_{{\\min}}$ & " + ideal + r'\\')
@@ -194,7 +194,8 @@ def enrichment_small_gamma(lines):
     lt = [r'\begin{tabular}{llcccccc}', r'\toprule',
           r'$H^1$ order & mesh & $\Delta p=1$ & $2$ & $3$ & $4$ & $5$ & $6$\\', r'\midrule']
     for l in layers:
-        head, ideal, ratios = [x.strip() for x in l.split('|')]
+        head, ideal, check, ratios = [x.strip() for x in l.split('|')]
+        checks[('layers', head)] = float(check)
         pp, n = head.split()
         n = n.split('=')[1]
         lt.append(f"${pp}$ & ${n}\\times{n}$ & " + ' & '.join(cell(float(r)) for r in ratios.split()) + r'\\')
