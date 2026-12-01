@@ -36,6 +36,11 @@ protected:
   const double _testSpaceL2WeightTransportScale; // if positive, the weight on element K is _testSpaceL2Weight + C sum_d (|beta_d|max(K) / h_d(K))^2, beta = (v, 1, a)
   const std::vector<double> _testSpaceL2WeightAccelerationBounds; // |a_d| bounds per velocity direction, for the transport-scale weight
   const bool _testSpaceSeparableGraphNorm; // if true, the graph term |beta . grad w|^2 is replaced by sum_d s_d(K)^2 |dw/dz_d|^2
+  // If nonempty: per phase-space direction (x_1..x_s, t, u_1..u_v), the vertices of a reference tensor grid.  The
+  // transport-scale weight and the separable-norm scales of a cell K are then evaluated on the reference cell containing
+  // K's center (an empty direction uses K's own extent), so the test norm does not change when cells are refined below
+  // the reference grid ("inherited" weight).
+  const std::vector<std::vector<double>> _testSpaceL2WeightReferenceVertices;
   const TestSpaceInnerProduct _testSpaceInnerProduct;
   
   // Cache one relativistic first-moment Function per (velocity component, species).
@@ -63,7 +68,8 @@ public:
                                          const std::vector<double> &testSpaceL2WeightDirectionScales = {},
                                          const double testSpaceL2WeightTransportScale = 0.0,
                                          const std::vector<double> &testSpaceL2WeightAccelerationBounds = {},
-                                         const bool testSpaceSeparableGraphNorm = false);
+                                         const bool testSpaceSeparableGraphNorm = false,
+                                         const std::vector<std::vector<double>> &testSpaceL2WeightReferenceVertices = {});
   
   //! called during initialization of Vlasov Solution objects.  Subclasses must define a distribution field variable (f) with name VlasovSpaceTimeFormulation::S_F, a trace variable (t_n) with name VlasovSpaceTimeFormulation::S_T_N_HAT.  The former is used for moment computations, conservation diagnostics, and convergence criteria for the fixed-point iteration; the latter is used for boundary condition imposition.
   VarFactoryPtr constructVlasovVarFactory() override;
