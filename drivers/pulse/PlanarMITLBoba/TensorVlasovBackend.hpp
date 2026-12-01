@@ -483,6 +483,8 @@ makeTensorVlasovBackend(std::shared_ptr<TensorVlasovBackendState> state)
           Eigen::MatrixXd Er, Br; sampleFields(ref, Er, Br);
           ref.setFields(Er, Br, state->fieldTolerance);
           ref.setInflowDensity(state->inflowDensity());
+          // CAMELLIA_SCORE_REF_COARSE_DATA=1 (audit 5, 2.1): the reference gets the coarse mesh's projected inflow data
+          if (std::getenv("CAMELLIA_SCORE_REF_COARSE_DATA")) ref.setInflowDataMesh(slab.axes()[2].vertices, slab.axes()[3].vertices);
           ref.setSlabOrdinal(state->slabOrdinal);
           std::cout << "TT Vlasov backend: reference solve, depth " << depth << ", p " << pRef << std::endl;
           ref.solve();

@@ -123,6 +123,9 @@ public:
 
   const std::vector<Axis> &axes() const { return _axes; }
   void setSlabOrdinal(int k) { _slabOrdinal = k; }
+  /// use the inflow data as projected on a coarser nested velocity mesh (u_x, u_z vertices)
+  void setInflowDataMesh(const std::vector<double> &ux, const std::vector<double> &uz)
+  { _inflowDataVertices = std::make_shared<std::array<std::vector<double>, 2>>(std::array<std::vector<double>, 2>{ux, uz}); }
   /// make this slab's fields the global profile again (after another slab's solve set its own)
   void activateFields() { fieldProfile() = _fields; }
   /// the solution as a CoarseScore dump (axes' vertices, every trial block as a full unscaled vector)
@@ -292,7 +295,7 @@ public:
     if (needOperators && _norm.separable && !_haveGram) { _gram = system.matrix({0, 0}); _haveGram = true; }
     std::cout << "tt_slab assemble " << std::chrono::duration<double>(clock::now() - ta).count() << " s (B_f ranks "
               << system.matrix({0, 1}).ranks_string() << (transportOperator ? ", via T" : ", direct") << ")" << std::endl;
-    auto rhs = inflowRHS(system, _axes, *_h, _problem);
+    auto rhs = inflowRHS(system, _axes, *_h, _problem, _inflowDataVertices ? _inflowDataVertices.get() : nullptr);
     if (_hasInitial)
     {
       for (size_t d = 0; d < 4; ++d)
@@ -370,6 +373,15 @@ public:
       else std::cout << "tt_slab score: no coarse solution at " << path << std::endl;
     }
     if (_scoreOnlyNext) { ex.scoreOnly = true; _scoreOnlyNext = false; }
+    // CAMELLIA_INFLOW_OSC=1: report the inflow data oscillation in the energy norm (exact-data load minus this load)
+    if (std::getenv("CAMELLIA_INFLOW_OSC") && _problem.inflowTraceProjection)
+    {
+      auto exactProblem = _problem; exactProblem.inflowTraceProjection = false;
+      auto rhsExact = inflowRHS(system, _axes, *_h, exactProblem);
+      auto inflowOnly = inflowRHS(system, _axes, *_h, _problem, _inflowDataVertices ? _inflowDataVertices.get() : nullptr);
+      TTVector dl = rhsExact(0); dl -= inflowOnly(0); DpgBoba::round(dl, 1e-13);
+      ex.oscLoad = std::make_shared<TTVector>(dl);
+    }
     const double assembly = std::chrono::duration<double>(clock::now() - t0).count();
     auto solution = solveExplicitSchur(system, rhs, _axes, *_h, _problem.qOverM, _problem.Ex, _problem.By, ex, _norm);
     const double total = std::chrono::duration<double>(clock::now() - t0).count();
@@ -478,6 +490,7 @@ private:
   double _amenTolerance = 0, _roundingTolerance = 0;
   std::vector<std::string> _names;
   int _slabOrdinal = -1;
+  std::shared_ptr<std::array<std::vector<double>, 2>> _inflowDataVertices;
   std::vector<BlockLayout> _layouts;
   std::shared_ptr<CoarseScore::SlabDump> _scoreCoarse;
   std::vector<std::pair<std::string, CoarseScore::SlabDump>> _scoreExtra;

@@ -155,8 +155,12 @@ inline void writeSparse(const Eigen::SparseMatrix<double> &A, const std::string 
 /// MITL first-substep right-hand side: the known inflow trace at the cathode moved to the load,
 ///   l(w) = + int_{x = x0} v_x f_in w dt du   (B's trace term is -t^ w at a lower exterior face, t^ = v_x f_in),
 /// with v_x = u_x / gamma from the weighted SVD of 1/gamma: rank = rank(1/gamma) in (u_x | u_z), one in (x | t | u).
+// dataVelocityVertices (optional, {u_x, u_z}): project the inflow data onto the trace space of this coarser nested
+// velocity mesh first, then onto this mesh's (exact: nested polynomial spaces) -- the coarse mesh's boundary data on a
+// finer mesh (audit 5, 2.1: a reference solve with the coarse solution's projected inflow data)
 inline BlockVector inflowRHS(const System &system, const std::vector<Axis> &axes,
-                             const LorentzFactors &h, const PlanarMITL::ComparisonProblem &problem)
+                             const LorentzFactors &h, const PlanarMITL::ComparisonProblem &problem,
+                             const std::array<std::vector<double>, 2> *dataVelocityVertices = nullptr)
 {
   auto toHost = [](const Eigen::VectorXd &v) {
     host_vector out({size_t(v.size())}); auto view = out.view();
@@ -196,8 +200,24 @@ inline BlockVector inflowRHS(const System &system, const std::vector<Axis> &axes
     }
     return g;
   };
+  std::vector<Axis> lowC;
+  std::unique_ptr<LorentzFactors> hLowC;
+  if (dataVelocityVertices)
+  {
+    for (size_t d = 0; d < 4; ++d) lowC.emplace_back(d < 2 ? axes[d].vertices : (*dataVelocityVertices)[d - 2], problem.p, problem.dp, projectionDegree);
+    hLowC = std::make_unique<LorentzFactors>(lowC[2], lowC[3], problem.c, problem.coefficientTolerance);
+    std::cout << "inflow data projected onto a coarser velocity mesh's trace space first (" << lowC[2].vertices.size() - 1 << " x "
+              << lowC[3].vertices.size() - 1 << " cells)" << std::endl;
+  }
   auto integrateK = [&](size_t d, Eigen::Index k) -> Eigen::VectorXd {
     const auto &a = axes[d];
+    if (dataVelocityVertices && d >= 2)
+    {
+      const auto &l = lowC[d];
+      const Eigen::MatrixXd M = l.trace.transpose() * l.weights.asDiagonal() * l.trace;
+      const Eigen::VectorXd c = M.ldlt().solve(l.trace.transpose() * (l.weights.array() * factor(d, l, *hLowC, k).array()).matrix());
+      return a.test.transpose() * a.weights.asDiagonal() * (l.traceValuesAt(a.points) * c);
+    }
     if (!projectToTrace) return a.test.transpose() * (a.weights.array() * factor(d, a, h, k).array()).matrix();
     const auto &l = low[d];
     const Eigen::MatrixXd M = l.trace.transpose() * l.weights.asDiagonal() * l.trace;   // block diagonal over cells
@@ -208,7 +228,7 @@ inline BlockVector inflowRHS(const System &system, const std::vector<Axis> &axes
   const Eigen::VectorXd xFactor = axes[0].lowerEnd;
   const Eigen::VectorXd tFactor = integrateK(1, 0);
   TTVector load = zero_tt_vector<4>(system.sizes[0]);
-  const LorentzFactors &hTerms = projectToTrace ? hLow : h;  // the SVD terms the factors are built from
+  const LorentzFactors &hTerms = dataVelocityVertices ? *hLowC : projectToTrace ? hLow : h;  // the SVD terms the factors are built from
   for (Eigen::Index k = 0; k < hTerms.left.cols(); ++k)
   {
     boba::Array<host_vector,4> factors;

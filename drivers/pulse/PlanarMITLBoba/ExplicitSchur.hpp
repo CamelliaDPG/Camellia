@@ -132,6 +132,9 @@ struct ExplicitSchurOptions
   std::vector<ScoreCandidate> scoreExtra;
   // score only: no solve -- the warm-start iterate is taken as the solution and only the scores are computed
   bool scoreOnly = false;
+  // inflow data oscillation (audit 5, 3.2): the exact-data load minus the projected-data load (test space); if set,
+  // osc^2 = dl^T G^-1 dl, element-local, is reported beside eta^2 = J, in total and per velocity band
+  std::shared_ptr<TTVector> oscLoad;
   // if set: the score's energies, [J(P u_coarse), J(u_fine), J(P u) for each scoreExtra candidate]
   std::shared_ptr<std::vector<double>> scoreResults;
   // S~ reuse (in): max over E_x, B_y of the relative L2 change of the sampled fields since the cached f pairs were built
@@ -2689,6 +2692,29 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
                   << " new-face dofs chosen (" << int(e[3]) << " PCG steps); J(P u_coarse) " << JP << std::setprecision(6)
                   << "; common-norm rho = 1 - J(P u)/J(P u_coarse) = " << 1.0 - e[1] / JP << " (this mesh's own solution: "
                   << 1.0 - JF / JP << ")" << std::endl;
+      }
+    }
+    if (opt.oscLoad)
+    {
+      const Eigen::VectorXd dl = toFull(*opt.oscLoad);
+      std::array<std::vector<double>, 4> ob; for (size_t d = 0; d < 4; ++d) ob[d].assign(cells[d], 0.0);
+      std::mutex oLock; double osc2 = 0;
+      parallelForEachElement([&](const std::array<size_t, 4> &c, int) {
+        Eigen::VectorXd dK(nlocT); bool any = false;
+        for (size_t il = 0; il < nlocT; ++il) { dK(il) = dl(testIndex(c, il)); any = any || dK(il) != 0.0; }
+        if (!any) return;
+        const Eigen::VectorXd eK = separableGramSolve(*sep, classOf(c), dK); const double o = dK.dot(eK);
+        std::lock_guard<std::mutex> g(oLock); osc2 += o; for (size_t d = 0; d < 4; ++d) ob[d][c[d]] += o;
+      });
+      const double Jnow = energyJ(yVec(yS));
+      std::cout << "explicit_S inflow oscillation: osc/sqrt(J0) " << std::sqrt(osc2 / J0) << " eta/sqrt(J0) " << std::sqrt(std::max(0.0, Jnow) / J0)
+                << " osc/eta " << std::sqrt(osc2 / std::max(1e-300, Jnow)) << std::endl;
+      const char *dn[4] = {"x", "t", "u_x", "u_z"};
+      for (size_t d = 2; d < 4; ++d)
+      {
+        std::cout << "explicit_S inflow oscillation band " << dn[d] << ":" << std::setprecision(4);
+        for (double v : ob[d]) std::cout << " " << (osc2 > 0 ? v / osc2 : 0.0);
+        std::cout << std::setprecision(6) << std::endl;
       }
     }
     // CAMELLIA_SCORE_BAND_ENERGY=1: this solution's element energies summed per band (cell index) in each direction --
