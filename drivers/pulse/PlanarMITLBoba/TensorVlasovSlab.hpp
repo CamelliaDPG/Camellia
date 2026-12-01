@@ -115,6 +115,7 @@ public:
     _h = std::make_unique<LorentzFactors>(_axes[2], _axes[3], problem.c, problem.coefficientTolerance);
     _norm.alpha = problem.alpha; _norm.meshScale = problem.alphaMeshScale; _norm.transportScale = problem.alphaTransportScale;
     _norm.c = problem.c; _norm.accelerationBounds = problem.accelerationBoundValues(); _norm.separable = problem.separableTestNorm; _norm.outflowTheta = problem.outflowTestNormTheta;
+    applyWeightBaseFromEnvironment(_norm);
     _problem.Ex = 1.0; _problem.By = 1.0;   // the profile carries the fields
     _fields.x0 = vertices[0].front(); _fields.x1 = vertices[0].back();
     _fields.t0 = vertices[1].front(); _fields.t1 = vertices[1].back();

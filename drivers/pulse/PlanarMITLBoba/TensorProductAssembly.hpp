@@ -7,6 +7,10 @@
 #include "../../PlanarMITL/PlanarMITLCommon.hpp"
 #include <Eigen/Dense>
 #include <cmath>
+#include <cstdlib>
+#include <algorithm>
+#include <sstream>
+#include <fstream>
 #include <array>
 #include <string>
 #include <vector>
@@ -334,7 +338,63 @@ struct TestNormWeight
   /// eigenbasis stays shared (u_x < 0 cells: reflected).  theta = C matches the replaced terms' constant-mode strength.
   double outflowTheta = 0;
   bool marching() const { return outflowTheta > 0.0; }
+  /// Weight inheritance (audit-note-band-loop-2026-12-01, section 2; a test, not the default): alpha_K of every cell is
+  /// computed from the base-mesh cell that contains it (its widths, and its velocity box for v_x,max), so the norm is
+  /// the same on every mesh nested in the base.  Per axis base vertices (empty: the cell itself); in t,
+  /// weightBaseTCells > 0 instead means that many uniform base cells on the axis's own range (the slab).  The derivative
+  /// weights s_d(K) of the separable norm are not affected.
+  std::array<std::vector<double>, 4> weightBase;
+  int weightBaseTCells = 0;
 };
+
+/// The interval each cell of `vertices` (axis d) uses for its alpha_K: the containing base cell when inheritance is on.
+inline std::vector<std::pair<double, double>> weightCells(const std::vector<double> &vertices, const TestNormWeight &norm, size_t d)
+{
+  std::vector<double> base = norm.weightBase[d];
+  if (d == 1 && norm.weightBaseTCells > 0)
+  {
+    base.clear();
+    for (int k = 0; k <= norm.weightBaseTCells; ++k)
+      base.push_back(vertices.front() + (vertices.back() - vertices.front()) * double(k) / norm.weightBaseTCells);
+  }
+  std::vector<std::pair<double, double>> out;
+  for (size_t i = 0; i + 1 < vertices.size(); ++i)
+  {
+    const double a = vertices[i], b = vertices[i + 1];
+    if (base.size() < 2) { out.push_back({a, b}); continue; }
+    const double m = 0.5 * (a + b);
+    size_t j = size_t(std::upper_bound(base.begin(), base.end(), m) - base.begin());
+    j = std::min(std::max<size_t>(j, 1), base.size() - 1) - 1;
+    const double tol = 1e-12 * (std::abs(base.front()) + std::abs(base.back()) + 1.0);
+    if (a < base[j] - tol || b > base[j + 1] + tol)
+      throw std::invalid_argument("weight inheritance: the mesh is not nested in the base mesh (axis " + std::to_string(d) + ")");
+    out.push_back({base[j], base[j + 1]});
+  }
+  return out;
+}
+
+/// CAMELLIA_WEIGHT_BASE_MESH=<mesh file> (the PLANAR_MITL_MESH_FILE format: x, ux, uz vertices, tElements): turn on
+/// weight inheritance from that mesh.
+inline void applyWeightBaseFromEnvironment(TestNormWeight &norm)
+{
+  const char *path = std::getenv("CAMELLIA_WEIGHT_BASE_MESH");
+  if (!path || !*path) return;
+  std::ifstream in(path);
+  if (!in) throw std::runtime_error(std::string("CAMELLIA_WEIGHT_BASE_MESH: cannot read ") + path);
+  std::string line;
+  while (std::getline(in, line))
+  {
+    std::istringstream ls(line); std::string key; ls >> key;
+    if (!key.empty() && key.back() == ':') key.pop_back();
+    std::vector<double> v; double a; while (ls >> a) v.push_back(a);
+    if (key == "x") norm.weightBase[0] = v;
+    else if (key == "ux") norm.weightBase[2] = v;
+    else if (key == "uz") norm.weightBase[3] = v;
+    else if (key == "tElements" && !v.empty()) norm.weightBaseTCells = int(v[0]);
+  }
+  std::cout << "weight inheritance: alpha_K from the base mesh " << path << " (" << norm.weightBase[0].size() - 1 << " x " << norm.weightBaseTCells
+            << " x " << norm.weightBase[2].size() - 1 << " x " << norm.weightBase[3].size() - 1 << ")\n";
+}
 
 /// The sign of u_x on each u_x cell (+1 / -1); u_x = 0 must be a vertex.
 inline std::vector<int> uxCellSigns(const std::vector<double> &uxVertices)
@@ -352,16 +412,25 @@ inline std::vector<int> uxCellSigns(const std::vector<double> &uxVertices)
 
 /// v_x,max(K)^2 over the (u_x cell, u_z cell) pairs, split exactly as sum_k left_k(i) right_k(j) by an SVD.
 inline std::vector<std::pair<std::vector<double>, std::vector<double>>> vxMaxSquaredTerms(const std::vector<Axis> &axes, double c,
-                                                                                          Eigen::MatrixXd *matrix = nullptr)
+                                                                                          Eigen::MatrixXd *matrix = nullptr,
+                                                                                          const TestNormWeight *inherit = nullptr)
 {
   const size_t nux = axes[2].vertices.size() - 1, nuz = axes[3].vertices.size() - 1;
+  // the velocity boxes: the cells themselves, or (inherit) the containing base cells
+  std::vector<std::pair<double, double>> bx, bz;
+  if (inherit) { bx = weightCells(axes[2].vertices, *inherit, 2); bz = weightCells(axes[3].vertices, *inherit, 3); }
+  else
+  {
+    for (size_t i = 0; i < nux; ++i) bx.push_back({axes[2].vertices[i], axes[2].vertices[i + 1]});
+    for (size_t j = 0; j < nuz; ++j) bz.push_back({axes[3].vertices[j], axes[3].vertices[j + 1]});
+  }
   Eigen::MatrixXd vmax2(nux, nuz);
   for (size_t i = 0; i < nux; ++i)
   {
-    const double ux = std::max(std::abs(axes[2].vertices[i]), std::abs(axes[2].vertices[i + 1]));
+    const double ux = std::max(std::abs(bx[i].first), std::abs(bx[i].second));
     for (size_t j = 0; j < nuz; ++j)
     {
-      const double z0 = axes[3].vertices[j], z1 = axes[3].vertices[j + 1];
+      const double z0 = bz[j].first, z1 = bz[j].second;
       const double uz = (z0 <= 0.0 && z1 >= 0.0) ? 0.0 : std::min(std::abs(z0), std::abs(z1));
       const double v = ux * PlanarMITL::inverseGamma(ux, uz, c);
       vmax2(i, j) = v * v;
@@ -419,7 +488,7 @@ inline std::vector<std::array<Eigen::VectorXd, 4>> testNormWeightTerms(const std
   for (size_t d = 0; d < 4; ++d)
   {
     ones[d] = Eigen::VectorXd::Ones(axes[d].points.size());
-    for (size_t i = 0; i + 1 < axes[d].vertices.size(); ++i) widths[d].push_back(axes[d].vertices[i + 1] - axes[d].vertices[i]);
+    for (const auto &ab : weightCells(axes[d].vertices, norm, d)) widths[d].push_back(ab.second - ab.first);
   }
   auto inverseSquares = [&](size_t d, double scale) {
     std::vector<double> values;
@@ -441,7 +510,7 @@ inline std::vector<std::array<Eigen::VectorXd, 4>> testNormWeightTerms(const std
     // (v_x,max(K) / h_x)^2: v_x,max depends on the (u_x, u_z) cell pair; split that small matrix exactly by SVD.
     const size_t nux = widths[2].size(), nuz = widths[3].size();
     Eigen::MatrixXd vmax2;
-    for (const auto &lr : vxMaxSquaredTerms(axes, norm.c, &vmax2))
+    for (const auto &lr : vxMaxSquaredTerms(axes, norm.c, &vmax2, &norm))
     {
       if (norm.marching()) continue;   // moved to the x outflow faces (outflowFaceGram)
       terms.push_back(ones);

@@ -517,14 +517,16 @@ struct ElementClasses
 {
   std::vector<size_t> xClass, representative;   // class of each x cell; first x cell of each class
   size_t nClass = 0;
-  explicit ElementClasses(const std::vector<Axis> &axes)
+  /// norm: with weight inheritance, cells of one width but different base cells (so different alpha_K) are separate classes
+  explicit ElementClasses(const std::vector<Axis> &axes, const TestNormWeight *norm = nullptr)
   {
-    const auto &xv = axes[0].vertices; std::vector<double> widths;
+    const auto &xv = axes[0].vertices; std::vector<double> widths, baseWidths;
+    const auto base = norm ? weightCells(xv, *norm, 0) : std::vector<std::pair<double, double>>();
     for (size_t c = 0; c + 1 < xv.size(); ++c)
     {
-      const double h = xv[c + 1] - xv[c]; size_t k = 0;
-      while (k < widths.size() && std::abs(widths[k] - h) > 1e-12 * h) ++k;
-      if (k == widths.size()) { widths.push_back(h); representative.push_back(c); }
+      const double h = xv[c + 1] - xv[c], hb = norm ? base[c].second - base[c].first : h; size_t k = 0;
+      while (k < widths.size() && (std::abs(widths[k] - h) > 1e-12 * h || std::abs(baseWidths[k] - hb) > 1e-12 * hb)) ++k;
+      if (k == widths.size()) { widths.push_back(h); baseWidths.push_back(hb); representative.push_back(c); }
       xClass.push_back(k);
     }
     nClass = widths.size();
@@ -822,6 +824,10 @@ inline std::shared_ptr<SeparableGramInverseData> separableGramInverseData(const 
   }
   const std::vector<int> uxSign = norm.marching() ? uxCellSigns(axes[2].vertices) : std::vector<int>(cells[2], 1);
   Eigen::MatrixXd vmax2; vxMaxSquaredTerms(axes, norm.c, &vmax2);
+  Eigen::MatrixXd vmax2W; vxMaxSquaredTerms(axes, norm.c, &vmax2W, &norm);   // alpha_K's v_x,max (inherited or the cell's)
+  std::array<std::vector<std::pair<double, double>>, 4> wc;
+  for (size_t d = 0; d < 4; ++d) wc[d] = weightCells(axes[d].vertices, norm, d);
+  auto wwidth = [&](size_t d, size_t c) { return wc[d][c].second - wc[d][c].first; };
   const size_t nloc = nb[0] * nb[1] * nb[2] * nb[3];
   for (size_t j = 0; j < cells[3]; ++j)
     for (size_t i = 0; i < cells[2]; ++i)
@@ -831,9 +837,10 @@ inline std::shared_ptr<SeparableGramInverseData> separableGramInverseData(const 
         const std::array<double, 4> s2{vmax2(i, j), 1.0, std::pow(norm.accelerationBounds[0], 2), std::pow(norm.accelerationBounds[1], 2)};
         double aK = norm.alpha;
         const double m = norm.marching() ? 0.0 : 1.0;   // marching: the x and t parts moved to the outflow faces
+        const std::array<double, 4> hw{wwidth(0, ec.representative[c]), wwidth(1, 0), wwidth(2, i), wwidth(3, j)};
         if (norm.transportScale > 0)
-          aK += norm.transportScale * (m * s2[0] / (h[0] * h[0]) + m / (h[1] * h[1]) + s2[2] / (h[2] * h[2]) + s2[3] / (h[3] * h[3]));
-        else if (norm.meshScale > 0) aK = std::max(norm.alpha, norm.meshScale / (h[0] * h[0]));
+          aK += norm.transportScale * (m * vmax2W(i, j) / (hw[0] * hw[0]) + m / (hw[1] * hw[1]) + s2[2] / (hw[2] * hw[2]) + s2[3] / (hw[3] * hw[3]));
+        else if (norm.meshScale > 0) aK = std::max(norm.alpha, norm.meshScale / (hw[0] * hw[0]));
         const double jac = 16.0 / (h[0] * h[1] * h[2] * h[3]);
         Eigen::VectorXd dgl(nloc);
         for (size_t b3 = 0; b3 < nb[3]; ++b3)
@@ -1158,7 +1165,7 @@ inline BlockVector solveSchurChebyshev(const System &system, const BlockVector &
   for (size_t j = 0; j < sys.B.size(); ++j) std::cout << " B_" << system.names[j + 1] << " ranks=" << sys.B[j].ranks_string();
   std::cout << " assembly_seconds=" << seconds(t0) << '\n';
   std::array<size_t, 4> nbT = sys.nbTest;
-  const ElementClasses ec(axes);
+  const ElementClasses ec(axes, &norm);
   // varying fields: the B_f element blocks differ across x and t, so B_f is applied in TT form; G must be the
   // field-independent N5 Gram (the graph-norm G varies with the fields, and classBlocks() rejects it)
   const bool varying = fieldProfile().varying();

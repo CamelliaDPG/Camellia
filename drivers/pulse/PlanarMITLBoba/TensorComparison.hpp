@@ -378,6 +378,7 @@ inline int runTensorComparison(int argc, char **argv)
   TestNormWeight norm;
   norm.alpha = problem.alpha; norm.meshScale = problem.alphaMeshScale; norm.transportScale = problem.alphaTransportScale;
   norm.c = problem.c; norm.accelerationBounds = problem.accelerationBoundValues(); norm.separable = problem.separableTestNorm; norm.outflowTheta = problem.outflowTestNormTheta;
+  applyWeightBaseFromEnvironment(norm);
   {
     auto &profile = fieldProfile();
     profile.variation = problem.fieldVariation;

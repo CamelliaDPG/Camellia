@@ -303,7 +303,10 @@ makeTensorVlasovBackend(std::shared_ptr<TensorVlasovBackendState> state)
     // 3x this slab's best sound value (or the previous slab's last)
     auto unhealthy = [&]() {
       const double e = slab.relativeEta();
-      return !slab.healthy() || (state->etaRef > 0 && e > 3 * state->etaRef);
+      // PLANAR_MITL_TT_ETA_GUARD: the factor (default 3); eta rises ~2x at the start of slab 1 when the emission stops,
+      // and more than 3x when slab 0's eta is small (weight inheritance, 12-01)
+      static const double factor = std::getenv("PLANAR_MITL_TT_ETA_GUARD") ? std::atof(std::getenv("PLANAR_MITL_TT_ETA_GUARD")) : 3.0;
+      return !slab.healthy() || (state->etaRef > 0 && e > factor * state->etaRef);
     };
     if (unhealthy())
     {
@@ -362,7 +365,11 @@ makeTensorVlasovBackend(std::shared_ptr<TensorVlasovBackendState> state)
         std::cout << "TT Vlasov backend: moment score [" << label << "]: dn/n " << (mt.density - mc.density).norm() / std::max(1e-300, mc.density.norm())
                   << " dJx/Jx " << (mt.x - mc.x).norm() / std::max(1e-300, mc.x.norm()) << std::endl;
       };
-      std::vector<CoarseScore::SlabDump> trialDumps;
+      std::vector<std::pair<std::string, CoarseScore::SlabDump>> trialDumps;
+      // CAMELLIA_SCORE_FAST=1 (audit-note-band-loop-2026-12-01, 3): the loop's trial phase -- of the one-direction trials
+      // only t (the loop marks t as a whole; x, u_x, u_z enter as bands), and the union mesh only evaluates J of the
+      // candidates (no union solve, so no union-solution scores or moment comparisons)
+      const bool fast = std::getenv("CAMELLIA_SCORE_FAST") && std::atoi(std::getenv("CAMELLIA_SCORE_FAST")) != 0;
       auto bisect = [](const std::vector<double> &v) {
         std::vector<double> r;
         for (size_t i = 0; i + 1 < v.size(); ++i) { r.push_back(v[i]); r.push_back(0.5 * (v[i] + v[i + 1])); }
@@ -405,6 +412,7 @@ makeTensorVlasovBackend(std::shared_ptr<TensorVlasovBackendState> state)
           }
       for (size_t d = 0; d < nTrials; ++d)
       {
+        if (fast && d != 1 && d != 4) continue;
         std::array<std::vector<double>, 4> verts;
         for (size_t k = 0; k < 4; ++k) verts[k] = (d == 4 || k == d) ? bisect(slab.axes()[k].vertices) : slab.axes()[k].vertices;
         std::vector<std::vector<double>> vv(verts.begin(), verts.end());
@@ -414,13 +422,14 @@ makeTensorVlasovBackend(std::shared_ptr<TensorVlasovBackendState> state)
         fine.setFields(Ef, Bf, state->fieldTolerance);
         fine.setInflowDensity(state->inflowDensity());
         fine.setScoreCoarse(coarseDump);
-        if (d == 4) for (size_t k = 0; k < 4; ++k) fine.addScoreCandidate(names[k], trialDumps[k]);
+        if (d == 4) for (const auto &td : trialDumps) fine.addScoreCandidate(td.first, td.second);
         if (d == 4) for (const auto &bd : bandDumps) fine.addScoreCandidate(bd.first, bd.second);
         fine.setSlabOrdinal(state->slabOrdinal);
         std::cout << "TT Vlasov backend: frozen score, slab " << state->slabOrdinal << " substep " << substep + 1 << ", refined in " << names[d] << std::endl;
+        if (fast && d == 4) fine.setScoreOnlyNext();
         fine.solve();
-        momentScore(fine, names[d]);
-        if (d == 4)
+        if (!(fast && d == 4)) momentScore(fine, names[d]);
+        if (d == 4 && !fast)
         {
           // signed moment score (11-30): how much closer each trial's moments are to the union solution's than the coarse
           // solution's are -- (|m_c - m_U| - |m_trial - m_U|) / |m_c - m_U|, for n and J_x; the union solve (every direction
@@ -434,7 +443,7 @@ makeTensorVlasovBackend(std::shared_ptr<TensorVlasovBackendState> state)
                       << " Jx " << (ej - (tm.second.x - mU.x).norm()) / std::max(1e-300, ej) << std::endl;
           }
         }
-        if (d < 4) trialDumps.push_back(fine.scoreDump());
+        if (d < 4) trialDumps.push_back({names[d], fine.scoreDump()});
         else if (std::atoi(fz) == 2)
         {
           // Experiment B (audit 3): the union solution restricted to each one-direction mesh (refined in d only), scored
@@ -479,7 +488,7 @@ makeTensorVlasovBackend(std::shared_ptr<TensorVlasovBackendState> state)
       {
         std::vector<std::pair<std::string, CoarseScore::SlabDump>> all;
         all.push_back({"coarse", coarseDump});
-        for (size_t k = 0; k < trialDumps.size(); ++k) all.push_back({names[k], trialDumps[k]});
+        for (size_t k = 0; k < trialDumps.size(); ++k) all.push_back(trialDumps[k]);
         for (const auto &bd : bandDumps) all.push_back(bd);
         std::stringstream rs(refSpec); std::string item;
         while (std::getline(rs, item, ','))

@@ -33,6 +33,7 @@ inline int runScoreStudy(const PlanarMITL::ComparisonProblem &problem)
     }
     return std::sqrt(error2 / norm2);
   };
+  const Vertices *weightBase = nullptr;   // set to the coarse mesh below
   // one solve on vertices v; optional coarse dump to score against and further candidates for the union norm
   auto solveOn = [&](const Vertices &v, const CoarseScore::SlabDump *coarse, const std::vector<std::pair<std::string, CoarseScore::SlabDump>> &extra) {
     std::vector<Axis> axes;
@@ -41,6 +42,9 @@ inline int runScoreStudy(const PlanarMITL::ComparisonProblem &problem)
     TestNormWeight norm;
     norm.alpha = problem.alpha; norm.meshScale = problem.alphaMeshScale; norm.transportScale = problem.alphaTransportScale;
     norm.c = problem.c; norm.accelerationBounds = problem.accelerationBoundValues(); norm.separable = problem.separableTestNorm; norm.outflowTheta = problem.outflowTestNormTheta;
+    // CAMELLIA_WEIGHT_BASE=coarse: alpha_K inherited from the coarse mesh's cells on every mesh of the study
+    if (const char *wb = std::getenv("CAMELLIA_WEIGHT_BASE"); wb && std::string(wb) == "coarse" && weightBase)
+      for (size_t d = 0; d < 4; ++d) norm.weightBase[d] = (*weightBase)[d];
     auto system = assemble(axes, h, problem.qOverM, problem.Ex, problem.By, norm, problem.svdTolerance, OutflowFaces{problem.freeOutflowX, problem.freeOutflowX});
     auto rhs = comparisonRHS(system, axes, h, problem);
     ExplicitSchurOptions ex = explicitSchurOptions(problem);
@@ -83,6 +87,7 @@ inline int runScoreStudy(const PlanarMITL::ComparisonProblem &problem)
   };
   auto bisectAll = [](const std::vector<double> &a) { std::vector<double> r; for (size_t i = 0; i + 1 < a.size(); ++i) { r.push_back(a[i]); r.push_back(0.5 * (a[i] + a[i + 1])); } r.push_back(a.back()); return r; };
   const Vertices base = problem.vertices();
+  weightBase = &base;
   const char *dn[4] = {"x", "t", "u_x", "u_z"};
   const Result coarse = solveOn(base, nullptr, {});
   const auto coarseDump = CoarseScore::dumpOf(base, coarse.names, coarse.layouts, coarse.solution);

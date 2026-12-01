@@ -929,7 +929,7 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
     nbT[d] = axes[d].test.cols() / cells[d]; nbF[d] = axes[d].field.cols() / cells[d]; nbJ[d] = axes[d].trace.cols() / cells[d];
   }
   const size_t nlocT = nbT[0] * nbT[1] * nbT[2] * nbT[3];
-  const ElementClasses ec(axes);
+  const ElementClasses ec(axes, &norm);
   auto sep = separableGramInverseData(axes, cells, ec, nbT, norm);
   reportMemory("after N5 inverse data");
   if (norm.marching())
@@ -2453,7 +2453,19 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
       std::cout << std::endl;
       return out;
     };
+    // scoreOnly without an iterate (the loop's union mesh, CAMELLIA_SCORE_FAST): no solve; a zero placeholder solution,
+    // since only the candidates' J values are wanted
+    auto zeroSolution = [&]() {
+      BlockVector z(nt);
+      for (size_t a = 0; a < nt; ++a)
+      {
+        const auto &n = system.sizes[a + 1];
+        z(a) = toTT(Eigen::VectorXd::Zero(Eigen::Index(n[0] * n[1] * n[2] * n[3])), n, 1e-12);
+      }
+      return z;
+    };
     BlockVector yS = (opt.scoreOnly && opt.iterate && opt.iterate->block_size == nt) ? *opt.iterate
+                   : opt.scoreOnly ? zeroSolution()
                    : fullPCG ? solveFullPCG(nullptr, 1.0)
                    : anySplit ? solveSplitAxes(sysS, rhsS, axes, opt.split, 1e-14, opt.amen, false)
                               : DpgBoba::solveAmen(sysS.matrix, rhsS, amenOpt, std::function<double(const BlockVector &)>(residualS),
