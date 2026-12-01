@@ -333,7 +333,10 @@ makeTensorVlasovBackend(std::shared_ptr<TensorVlasovBackendState> state)
     // incoming trace -- solve the slab once on each one-direction refinement (all cells of x, t, u_x or u_z bisected) and
     // score it against this solution (CoarseScore: rho = 1 - J_fine(u_fine) / J_fine(P u_coarse)).  Linear solves only;
     // nothing feeds back.  The log line before each score names the direction.
-    if (const char *fz = std::getenv("CAMELLIA_SCORE_FROZEN"); fz && std::atoi(fz) != 0)
+    // CAMELLIA_SCORE_FROZEN_SUBSTEP=k: score only at substep k of each slab (1-based)
+    const char *fzSub = std::getenv("CAMELLIA_SCORE_FROZEN_SUBSTEP");
+    const bool scoreThisSubstep = !fzSub || std::atoi(fzSub) == substep + 1;
+    if (const char *fz = std::getenv("CAMELLIA_SCORE_FROZEN"); fz && std::atoi(fz) != 0 && scoreThisSubstep)
     {
       const auto coarseDump = slab.scoreDump();
       const char *names[5] = {"x", "t", "u_x", "u_z", "all (union)"};
@@ -455,6 +458,65 @@ makeTensorVlasovBackend(std::shared_ptr<TensorVlasovBackendState> state)
           std::cout << "TT Vlasov backend: frozen score, slab " << state->slabOrdinal << " substep " << substep + 1 << ", union solution restricted per direction (Experiment B)" << std::endl;
           fine.setScoreOnlyNext();
           fine.solve();
+        }
+      }
+      // CAMELLIA_SCORE_REFERENCE="<depth>[:<p>][,...]" (audit addendum 3.2): frozen-data reference solves on the coarse
+      // mesh bisected <depth> times in every direction (at degree p, default the run's), and the L2 distance of f to each
+      // reference for the coarse solution and every trial: |f_v - f_ref| / |f_ref| and the reduction 1 - d_v^2 / d_coarse^2
+      if (const char *refSpec = std::getenv("CAMELLIA_SCORE_REFERENCE"))
+      {
+        std::vector<std::pair<std::string, CoarseScore::SlabDump>> all;
+        all.push_back({"coarse", coarseDump});
+        for (size_t k = 0; k < trialDumps.size(); ++k) all.push_back({names[k], trialDumps[k]});
+        for (const auto &bd : bandDumps) all.push_back(bd);
+        std::stringstream rs(refSpec); std::string item;
+        while (std::getline(rs, item, ','))
+        {
+          int depth = 2, pRef = state->problem.p;
+          std::sscanf(item.c_str(), "%d:%d", &depth, &pRef);
+          std::array<std::vector<double>, 4> verts;
+          for (size_t m = 0; m < 4; ++m) { verts[m] = slab.axes()[m].vertices; for (int r = 0; r < depth; ++r) verts[m] = bisect(verts[m]); }
+          std::vector<std::vector<double>> vv(verts.begin(), verts.end());
+          auto refProblem = state->problem; refProblem.p = pRef;
+          TensorVlasovSlab ref(refProblem, vv);
+          if (state->previousSlab && state->previousSlab->solved()) ref.setInitialTraceProlongated(*state->previousSlab);
+          Eigen::MatrixXd Er, Br; sampleFields(ref, Er, Br);
+          ref.setFields(Er, Br, state->fieldTolerance);
+          ref.setInflowDensity(state->inflowDensity());
+          ref.setSlabOrdinal(state->slabOrdinal);
+          std::cout << "TT Vlasov backend: reference solve, depth " << depth << ", p " << pRef << std::endl;
+          ref.solve();
+          const auto refDump = ref.scoreDump();
+          const CoarseScore::BlockDump *rf = nullptr;
+          for (const auto &b : refDump.blocks) if (b.name == "f") rf = &b;
+          // the reference mesh's field mass per direction, and each candidate's f projected onto it (exact: nested meshes,
+          // candidate degree <= reference degree)
+          std::array<Eigen::MatrixXd, 4> Mref;
+          for (size_t m = 0; m < 4; ++m) { const Axis &A = ref.axes()[m]; Mref[m] = A.field.transpose() * A.weights.asDiagonal() * A.field; }
+          auto massNorm2 = [&](const Eigen::VectorXd &v) {
+            std::array<size_t, 4> n = rf->sizes; Eigen::VectorXd w = v;
+            for (size_t m = 0; m < 4; ++m) w = CoarseScore::applyMode(w, n, m, Mref[m]);
+            return v.dot(w);
+          };
+          const double refNorm2 = massNorm2(rf->values);
+          double dCoarse2 = -1;
+          for (const auto &cand : all)
+          {
+            const CoarseScore::BlockDump *cf = nullptr;
+            for (const auto &b : cand.second.blocks) if (b.name == "f") cf = &b;
+            Eigen::VectorXd v = cf->values; std::array<size_t, 4> n = cf->sizes;
+            for (size_t m = 0; m < 4; ++m)
+            {
+              const Axis &F = ref.axes()[m];
+              const Axis C(cand.second.vertices[m], state->problem.p, state->problem.dp, state->problem.quadratureDegree);
+              const Eigen::MatrixXd P = Mref[m].ldlt().solve(F.field.transpose() * F.weights.asDiagonal() * C.fieldValuesAt(F.points));
+              v = CoarseScore::applyMode(v, n, m, P);
+            }
+            const double d2 = massNorm2(v - rf->values);
+            if (cand.first == "coarse") dCoarse2 = d2;
+            std::cout << "TT Vlasov backend: reference distance [depth " << depth << " p " << pRef << "] [" << cand.first << "]: |f - f_ref|/|f_ref| "
+                      << std::sqrt(d2 / refNorm2) << " reduction " << (dCoarse2 > 0 ? 1.0 - d2 / dCoarse2 : 0.0) << std::endl;
+          }
         }
       }
       slab.activateFields();

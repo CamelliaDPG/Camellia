@@ -349,12 +349,22 @@ public:
       {
         CoarseScore::prolongate(coarse, _axes, _problem.p, _problem.dp, _problem.quadratureDegree, system.names, system.sizes,
                                 system.layouts, ex.scoreY, ex.scoreMask, _h.get(), &scoreFlow);
+        // CAMELLIA_SCORE_FSHARE=1: also J*(f) for every candidate and the coarse solution -- J minimized over all traces at
+        // fixed f (masked PCG); the f part of a candidate's gain is J*(f_coarse) - J*(f_candidate)
+        const bool fShare = std::getenv("CAMELLIA_SCORE_FSHARE") && !_scoreExtra.empty();
+        auto traceMask = [&](const std::vector<Eigen::VectorXd> &y) {
+          std::vector<Eigen::VectorXd> m(y.size());
+          for (size_t a = 0; a < y.size(); ++a) m[a] = Eigen::VectorXd::Constant(y[a].size(), a == 0 ? 0.0 : 1.0);
+          return m;
+        };
+        if (fShare) { ExplicitSchurOptions::ScoreCandidate c; c.label = "f*:coarse"; c.y = ex.scoreY; c.mask = traceMask(c.y); ex.scoreExtra.push_back(c); }
         for (const auto &extra : _scoreExtra)
         {
           ExplicitSchurOptions::ScoreCandidate cand; cand.label = extra.first;
           CoarseScore::prolongate(extra.second, _axes, _problem.p, _problem.dp, _problem.quadratureDegree, system.names, system.sizes,
                                   system.layouts, cand.y, cand.mask, _h.get(), &scoreFlow);
           ex.scoreExtra.push_back(cand);
+          if (fShare) { ExplicitSchurOptions::ScoreCandidate f = cand; f.label = "f*:" + extra.first; f.mask = traceMask(f.y); ex.scoreExtra.push_back(f); }
         }
       }
       else std::cout << "tt_slab score: no coarse solution at " << path << std::endl;
