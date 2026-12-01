@@ -204,6 +204,77 @@ def enrichment_small_gamma(lines):
     return t, lt, worst
 
 
+def preconditioner(lines):
+    """Three tabulars: 2D transport-scale kappa (rows b, C; columns p), 2D constant-weight kappa (rows p; columns gamma),
+    4D kappa and PCG iterations (rows weight; columns p)."""
+    parts, mode = {'ts': [], 'gamma': [], '4D': []}, None
+    for l in lines:
+        if l.startswith('# ts'):
+            mode = 'ts'; continue
+        if l.startswith('# gamma'):
+            mode = 'gamma'; continue
+        if l.startswith('# 4D'):
+            mode = '4D'; continue
+        if mode and l.strip() and not l.startswith('#'):
+            parts[mode].append(l)
+
+    def kap(x):
+        x = float(x)
+        return f"{x:.3g}" if x < 100 else (f"{x:.0f}" if x < 1e4 else sci(x))
+
+    ts = {}
+    for l in parts['ts']:
+        head, vals = [x.strip() for x in l.split('|')]
+        p, b, C = [h.split('=')[1] for h in head.split()]
+        ts[(b, C, p)] = vals.split()[0]
+    ps = sorted({k[2] for k in ts}, key=int)
+    bs = sorted({k[0] for k in ts}, key=float); cs = sorted({k[1] for k in ts}, key=float)
+    t1 = [r'\begin{tabular}{ll' + 'c' * len(ps) + '}', r'\toprule',
+          r'$b$ & $C$ & ' + ' & '.join(f'$p={p}$' for p in ps) + r'\\', r'\midrule']
+    for b in bs:
+        for i, C in enumerate(cs):
+            t1.append((f'${b}$' if i == 0 else '') + f' & ${C}$ & ' + ' & '.join(kap(ts[(b, C, p)]) for p in ps) + r'\\')
+        if b != bs[-1]:
+            t1.append(r'\midrule')
+    t1 += [r'\bottomrule', r'\end{tabular}']
+
+    gm, gammas = {}, []
+    for l in parts['gamma']:
+        head, vals = [x.strip() for x in l.split('|')]
+        p, g = [h.split('=')[1] for h in head.split()]
+        if g not in gammas:
+            gammas.append(g)
+        gm[(p, g)] = vals.split()[0]
+    def gexp(g):
+        if 'e' in g:
+            m, e = g.split('e')
+            return f'$10^{{{int(e)}}}$' if float(m) == 1 else f'${g}$'
+        return f'${g}$'
+    t2 = [r'\begin{tabular}{l' + 'c' * len(gammas) + '}', r'\toprule',
+          r'$\gamma$ & ' + ' & '.join(gexp(g) for g in gammas) + r'\\', r'\midrule']
+    for p in ps:
+        t2.append(f'$p={p}$ & ' + ' & '.join(kap(gm[(p, g)]) for g in gammas) + r'\\')
+    t2 += [r'\bottomrule', r'\end{tabular}']
+
+    v4, ws = {}, []
+    for l in parts['4D']:
+        head, vals = [x.strip() for x in l.split('|')]
+        p, w = head.split(); p = p.split('=')[1]
+        if w not in ws:
+            ws.append(w)
+        k, itmin, itmax, lmin, lmax = vals.split()
+        v4[(w, p)] = (k, itmin, itmax, lmin, lmax)
+    wl = {'C1.6': r'transport-scale, $C=1.6$', 'C0.1': r'transport-scale, $C=0.1$',
+          'C1.6inh': r'inherited $C=1.6$, one level below'}
+    t3 = [r'\begin{tabular}{l' + 'c' * len(ps) + '}', r'\toprule',
+          r'$L^2$ weight & ' + ' & '.join(f'$p={p}$' for p in ps) + r'\\', r'\midrule']
+    for w in ws:
+        t3.append(wl.get(w, w) + ' & ' + ' & '.join(
+            f"{kap(v4[(w, p)][0])} ({v4[(w, p)][1]}--{v4[(w, p)][2]})" for p in ps) + r'\\')
+    t3 += [r'\bottomrule', r'\end{tabular}']
+    return t1, t2, t3
+
+
 if __name__ == '__main__':
     results, outdir = sys.argv[1], sys.argv[2]
     os.makedirs(outdir, exist_ok=True)
@@ -217,6 +288,12 @@ if __name__ == '__main__':
         lines = read(results, name)
         if lines:
             write(name, fn(lines))
+    path = os.path.join(results, 'run_preconditioner', 'summary.txt')
+    if os.path.exists(path):
+        t1, t2, t3 = preconditioner([l.rstrip('\n') for l in open(path)])
+        write('run_preconditioner_ts', t1)
+        write('run_preconditioner_gamma', t2)
+        write('run_preconditioner_4d', t3)
     path = os.path.join(results, 'run_enrichment_small_gamma', 'summary.txt')
     if os.path.exists(path):
         t, lt, worst = enrichment_small_gamma([l.rstrip('\n') for l in open(path)])
