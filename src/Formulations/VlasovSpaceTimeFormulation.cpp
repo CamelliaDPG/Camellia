@@ -1578,6 +1578,11 @@ std::string VlasovSpaceTimeFormulation::phi_name(int i) const
   return _phi_names[i];
 }
 
+bool VlasovSpaceTimeFormulation::lastFixedPointConverged() const
+{
+  return _lastFixedPointConverged;
+}
+
 int VlasovSpaceTimeFormulation::fixedPointMaxSubsteps() const
 {
   return _maxSubsteps;
@@ -2472,6 +2477,9 @@ void VlasovSpaceTimeFormulation::solve()
     configurationSpaceSolve();
   }
 
+  bool fixedPointConverged = false;
+  double lastFRelDiff = -1;          // the last substep's relative f update (for the cap warning)
+  bool lastCallbackConverged = true;  // the last substep's configuration callback (e.g. emission) verdict
   for (int substepOrdinal=0; substepOrdinal < _maxSubsteps; substepOrdinal++)
   {
     beginTensorFixedPointSubstepIfNeeded(*this, substepOrdinal);
@@ -2607,6 +2615,7 @@ void VlasovSpaceTimeFormulation::solve()
     noteTensorConfigurationSolutionChangedIfNeeded(*this);
     profile.wallTimeConfigurationUpdate = profileSeconds(configurationUpdateStart);
     const bool configurationCallbackConverged = _substepConfigurationCallback ? _substepConfigurationCallback(*this, substepOrdinal) : true;
+    lastCallbackConverged = configurationCallbackConverged;
     if (_substepSolveProfileCallback)
     {
       _substepSolveProfileCallback(profile);
@@ -2631,6 +2640,7 @@ void VlasovSpaceTimeFormulation::solve()
       }
       
       substepStepSizesVlasov.push_back(fRelDiff);
+      lastFRelDiff = fRelDiff;
       
       if (rank == 0)
       {
@@ -2685,6 +2695,7 @@ void VlasovSpaceTimeFormulation::solve()
       if ((fRelDiff < _fixedPointTolerance) && (substepOrdinal >= _minSubsteps-1) && configurationCallbackConverged)
       {
         // tolerance reached, min substeps taken
+        fixedPointConverged = true;
         break;
       }
     }
@@ -2698,6 +2709,12 @@ void VlasovSpaceTimeFormulation::solve()
     }
   }
   
+  _lastFixedPointConverged = fixedPointConverged;
+  if (!fixedPointConverged && rank == 0)
+    std::cout << "WARNING: fixed point NOT converged after " << _maxSubsteps << " substeps (slab t in [" << t0() << ", " << t1()
+              << "]): last f update " << lastFRelDiff << (lastFRelDiff < _fixedPointTolerance ? " <= " : " > ") << "tolerance "
+              << _fixedPointTolerance << "; configuration callback (e.g. space-charge-limited emission) "
+              << (lastCallbackConverged ? "converged" : "NOT converged") << std::endl;
   _iterationCounts.push_back(substepIterationCounts);
   _fixedPointL2StepSizesVlasov.push_back(substepStepSizesVlasov);
   

@@ -338,11 +338,12 @@ struct TestNormWeight
   /// eigenbasis stays shared (u_x < 0 cells: reflected).  theta = C matches the replaced terms' constant-mode strength.
   double outflowTheta = 0;
   bool marching() const { return outflowTheta > 0.0; }
-  /// Weight inheritance (audit-note-band-loop-2026-12-01, section 2; a test, not the default): alpha_K of every cell is
-  /// computed from the base-mesh cell that contains it (its widths, and its velocity box for v_x,max), so the norm is
-  /// the same on every mesh nested in the base.  Per axis base vertices (empty: the cell itself); in t,
-  /// weightBaseTCells > 0 instead means that many uniform base cells on the axis's own range (the slab).  The derivative
-  /// weights s_d(K) of the separable norm are not affected.
+  /// Weight inheritance (audit-note-band-loop-2026-12-01, section 2; adopted for band refinement 12-02, off by default):
+  /// alpha_K and the derivative scale s_x = v_x,max of every cell are computed from the base-mesh cell that contains it
+  /// (its widths, and its velocity box for v_x,max; the base cell's v_x,max bounds |v_x| on every child, so s_d >= |beta_d|
+  /// holds), so the test norm is one fixed norm on every mesh nested in the base.  Per axis base vertices (empty: the cell
+  /// itself); in t, weightBaseTCells > 0 instead means that many uniform base cells on the axis's own range (the slab).
+  /// The other scales (1, a_x, a_z) do not depend on the cell.
   std::array<std::vector<double>, 4> weightBase;
   int weightBaseTCells = 0;
 };
@@ -549,7 +550,7 @@ inline std::vector<std::pair<size_t, std::array<Eigen::VectorXd, 4>>> separableS
   std::array<Eigen::VectorXd, 4> ones;
   for (size_t d = 0; d < 4; ++d) ones[d] = Eigen::VectorXd::Ones(axes[d].points.size());
   std::vector<std::pair<size_t, std::array<Eigen::VectorXd, 4>>> terms;
-  for (const auto &lr : vxMaxSquaredTerms(axes, norm.c))
+  for (const auto &lr : vxMaxSquaredTerms(axes, norm.c, nullptr, &norm))   // s_x = v_x,max: inherited too (12-02)
   {
     auto w = ones; w[2] = cellValues(axes[2], lr.first); w[3] = cellValues(axes[3], lr.second);
     terms.push_back({0, w});
@@ -621,7 +622,7 @@ inline TTMatrix outflowFaceGram(const std::vector<Axis> &axes, const TestNormWei
   for (int s : {1, -1})
   {
     const Eigen::MatrixXd Ex = endpoint(0, wx, std::vector<int>(cells[0], s));
-    for (const auto &lr : vxMaxSquaredTerms(axes, norm.c))
+    for (const auto &lr : vxMaxSquaredTerms(axes, norm.c, nullptr, &norm))
     {
       auto g = mass; g[0] = Ex;
       Eigen::VectorXd ux = Eigen::VectorXd::Zero(axes[2].points.size()), uz = cellValues(axes[3], lr.second);

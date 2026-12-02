@@ -110,6 +110,7 @@ private:
 
   int _minSubsteps = 3;  // minimum number of fixed-point iterations to run (alternating vlasov, configuration-space solves)
   int _maxSubsteps = 15; // maximum number of fixed-point iterations to run
+  bool _lastFixedPointConverged = true; // the last solveFixedPoint() reached its tolerance before _maxSubsteps
   double _fixedPointTolerance = 1e-5; // relative difference in f between fixed-point substeps
   
   int _aztecOutputLevel = 0; // AZ_none -- no output.
@@ -382,6 +383,8 @@ public:
   */
   void setFixedPointMaxSubsteps(const int maxSubsteps);
   int fixedPointMaxSubsteps() const;
+  //! whether the last fixed-point solve reached its tolerance (and the configuration callback converged) before the cap
+  bool lastFixedPointConverged() const;
   
   /** \brief  Set the tolerance for the iterative solve (relevant for geometric multigrid).
       \param  cgTols   [in]  - the tolerance for the conjugate gradient solve in each fixed-point step; used in the stopping criterion for the CG iteration

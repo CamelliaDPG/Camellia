@@ -823,8 +823,7 @@ inline std::shared_ptr<SeparableGramInverseData> separableGramInverseData(const 
     data->Vm[0] = data->Rx.transpose() * data->V[0]; data->VTm[0] = data->Vm[0].transpose();
   }
   const std::vector<int> uxSign = norm.marching() ? uxCellSigns(axes[2].vertices) : std::vector<int>(cells[2], 1);
-  Eigen::MatrixXd vmax2; vxMaxSquaredTerms(axes, norm.c, &vmax2);
-  Eigen::MatrixXd vmax2W; vxMaxSquaredTerms(axes, norm.c, &vmax2W, &norm);   // alpha_K's v_x,max (inherited or the cell's)
+  Eigen::MatrixXd vmax2W; vxMaxSquaredTerms(axes, norm.c, &vmax2W, &norm);   // v_x,max for alpha_K and s_x (inherited or the cell's)
   std::array<std::vector<std::pair<double, double>>, 4> wc;
   for (size_t d = 0; d < 4; ++d) wc[d] = weightCells(axes[d].vertices, norm, d);
   auto wwidth = [&](size_t d, size_t c) { return wc[d][c].second - wc[d][c].first; };
@@ -834,7 +833,7 @@ inline std::shared_ptr<SeparableGramInverseData> separableGramInverseData(const 
       for (size_t c = 0; c < ec.nClass; ++c)
       {
         const std::array<double, 4> h{width(0, ec.representative[c]), width(1, 0), width(2, i), width(3, j)};
-        const std::array<double, 4> s2{vmax2(i, j), 1.0, std::pow(norm.accelerationBounds[0], 2), std::pow(norm.accelerationBounds[1], 2)};
+        const std::array<double, 4> s2{vmax2W(i, j), 1.0, std::pow(norm.accelerationBounds[0], 2), std::pow(norm.accelerationBounds[1], 2)};
         double aK = norm.alpha;
         const double m = norm.marching() ? 0.0 : 1.0;   // marching: the x and t parts moved to the outflow faces
         const std::array<double, 4> hw{wwidth(0, ec.representative[c]), wwidth(1, 0), wwidth(2, i), wwidth(3, j)};

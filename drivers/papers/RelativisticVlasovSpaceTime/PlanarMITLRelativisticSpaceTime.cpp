@@ -1508,6 +1508,13 @@ int main(int argc, char *argv[])
     cmdp.setOption("sclEmissionTolerance", &sclEmissionTolerance,
                    "spaceChargeLimited: converged when |E(0)| at the slab's final time (or, for sclEmissionDegree >= 0, each "
                    "weighted mean of E(0,t)/E0 off its bound) is below this fraction of |E0|");
+    bool sclBracket = false;
+    cmdp.setOption("sclBracket", "noSclBracket", &sclBracket,
+                   "spaceChargeLimited (constant emission per slab): once the emitted density is bracketed within a slab (one "
+                   "substep's E(0) asks for more emission, another's for less), choose the next density by a safeguarded "
+                   "secant step (Illinois) inside the bracket instead of the slope step; stops the floor <-> overshoot cycle "
+                   "of the damped Newton step (12-02 audit, D2).  A bracket side updated four times in a row drops the other "
+                   "side (the root can move as f relaxes)");
     double sclNewtonStepFactor = 0.0;
     cmdp.setOption("sclNewtonStepFactor", &sclNewtonStepFactor,
                    "spaceChargeLimited (constant emission per slab): kappa > 0 lets the emitted density fall by the damped "
@@ -2224,6 +2231,11 @@ int main(int argc, char *argv[])
         double slope = -1;                      // dE(0)/dn_emit; negative until first estimated
         bool havePrevious = false;              // previous substep's (n, E) available (within this slab)
         double nPrevious = 0, EPrevious = 0;
+        // --sclBracket (within a slab): lo = a density whose E(0) asks for more emission (g = E(0)/E0 > 0), hi = one
+        // asking for less (g < 0); Illinois-scaled g values; the side of the last update and its run length
+        bool haveLo = false, haveHi = false;
+        double nLo = 0, gLo = 0, nHi = 0, gHi = 0;
+        int lastSide = 0, streak = 0;
       };
       auto sclState = std::make_shared<SCLState>();
       if (emissionProfile != Teuchos::null)
@@ -2509,13 +2521,42 @@ int main(int argc, char *argv[])
         if ((sclNewtonStepFactor > 0) && (sclState->slope > 0) && (E_cathode / sclState->slope > 0))
           nMin = std::min(nCurrent, std::max(nOff, nCurrent - sclNewtonStepFactor * E_cathode / sclState->slope));
         nNext = std::max(nMin, std::min(nMax, nNext));
+        std::string bracketNote;
+        if (sclBracket)
+        {
+          auto &b = *sclState;
+          if (substepOrdinal == 0) { b.haveLo = b.haveHi = false; b.lastSide = 0; b.streak = 0; }
+          if (!converged)
+          {
+            const double g = E_cathode / E0;   // > 0: too little emission; < 0: too much
+            const int side = (g > 0) ? -1 : 1;
+            b.streak = (side == b.lastSide) ? b.streak + 1 : 1;
+            b.lastSide = side;
+            if (side < 0) { b.nLo = nCurrent; b.gLo = g; b.haveLo = true; if (b.haveHi && b.streak >= 2) b.gHi *= 0.5; }
+            else          { b.nHi = nCurrent; b.gHi = g; b.haveHi = true; if (b.haveLo && b.streak >= 2) b.gLo *= 0.5; }
+            // stale bracket: the root can move as f relaxes; after four updates on one side, drop the other
+            if (b.streak >= 4) { if (side < 0) b.haveHi = false; else b.haveLo = false; }
+            // inconsistent order (lo above hi, from relaxation): keep the newest endpoint only
+            if (b.haveLo && b.haveHi && !(b.nLo < b.nHi)) { if (side < 0) b.haveHi = false; else b.haveLo = false; }
+            if (b.haveLo && b.haveHi)
+            {
+              const double w = b.nHi - b.nLo;
+              double ns = b.nLo + b.gLo * w / (b.gLo - b.gHi);
+              if (!(ns > b.nLo + 0.01 * w && ns < b.nHi - 0.01 * w)) ns = 0.5 * (b.nLo + b.nHi);   // safeguard: bisect
+              nNext = ns;
+              std::ostringstream note;
+              note << ", bracket [" << b.nLo / n0 << ", " << b.nHi / n0 << "] n0 (secant)";
+              bracketNote = note.str();
+            }
+          }
+        }
         if (converged) nNext = nCurrent;
         fM_u0->set_n(nNext);
         if (rank == 0)
         {
           std::cout << "space-charge-limited emission: substep " << substepOrdinal+1 << ", E(0) = " << E_cathode
                     << " (" << E_cathode / E0 << " E0), n_emit = " << nCurrent / n0 << " n0 -> " << nNext / n0 << " n0"
-                    << ", dE(0)/dn = " << ((sclState->slope > 0) ? sclState->slope * n0 : 0.0) << " per n0"
+                    << ", dE(0)/dn = " << ((sclState->slope > 0) ? sclState->slope * n0 : 0.0) << " per n0" << bracketNote
                     << (converged ? " (converged)\n" : "\n");
         }
         return converged;
