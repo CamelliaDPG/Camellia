@@ -242,7 +242,13 @@ public:
     std::cout << "tt_slab: dumped the next solve's inputs to " << dir << std::endl;
   }
   /// start this slab's first solve from the previous slab's iterate (same mesh: same block sizes)
-  void warmStartFrom(const TensorVlasovSlab &previous) { _iterate = previous._iterate; }
+  /// the previous slab's iterate as the first guess -- only on the same mesh (per-slab t cells may differ, 12-01)
+  void warmStartFrom(const TensorVlasovSlab &previous)
+  {
+    for (size_t d = 0; d < 4; ++d)
+      if (previous._axes[d].vertices.size() != _axes[d].vertices.size()) { std::cout << "tt_slab: no warm start (the mesh differs from the previous slab's)" << std::endl; return; }
+    _iterate = previous._iterate;
+  }
   /// share the field-independent trace-trace blocks of S~ (ExplicitSchurOptions::sCache) with other slabs
   void shareSCache(std::shared_ptr<ExplicitSchurOptions::SCache> cache) { _sCache = std::move(cache); }
   std::shared_ptr<ExplicitSchurOptions::SCache> sCache() const { return _sCache; }

@@ -1312,6 +1312,7 @@ int main(int argc, char *argv[])
     int xElements = 4;
     int vElements = 40;
     int tElements = 5;
+    std::vector<int> tElementsPerSlab;   // PLANAR_MITL_MESH_FILE "tElements: n0 n1 ...": t cells per slab (the last repeats)
     int numUniformRefinements = 0;
 
     cmdp.setOption("xElements", &xElements);
@@ -1738,7 +1739,7 @@ int main(int argc, char *argv[])
         std::stringstream ls(line); std::string key; ls >> key; double v;
         if (key == "ux:") while (ls >> v) ux.push_back(v);
         if (key == "uz:") while (ls >> v) uz.push_back(v);
-        if (key == "tElements:") ls >> tElements;
+        if (key == "tElements:") { int n; while (ls >> n) tElementsPerSlab.push_back(n); if (!tElementsPerSlab.empty()) tElements = tElementsPerSlab[0]; }
       }
       if (!ux.empty()) velocitySpaceVertices_x = ux;
       if (!uz.empty()) velocitySpaceVertices_y = uz;
@@ -1758,7 +1759,8 @@ int main(int argc, char *argv[])
       {
         std::ofstream out(mo); out << std::setprecision(17);
         out << "ux:"; for (double v : velocitySpaceVertices_x) out << ' ' << v; out << "\nuz:"; for (double v : velocitySpaceVertices_y) out << ' ' << v;
-        out << "\ntElements: " << tElements << "\nbcError: " << e << "\n";
+        out << "\ntElements:"; if (tElementsPerSlab.empty()) out << ' ' << tElements; for (int n : tElementsPerSlab) out << ' ' << n;
+        out << "\nbcError: " << e << "\n";
       }
       if (rank == 0) std::cout << "inflow BC resolution: relative L2 error of the inflow trace " << e << " on " << velocitySpaceVertices_x.size() - 1
                                << " x " << velocitySpaceVertices_y.size() - 1 << " base velocity cells (after " << numUniformRefinements
@@ -2874,7 +2876,8 @@ int main(int argc, char *argv[])
         // next time slab
         auto timingNextTimeSlabStart = timing.now();
         if (emissionProfile != Teuchos::null) emissionProfile->advanceToNextSlab(form->t1(), form->t1() + tWidth);
-        form = form->nextTimeSlab(tWidth, tElements);
+        form = form->nextTimeSlab(tWidth, tElementsPerSlab.empty() ? tElements
+                                          : tElementsPerSlab[std::min<size_t>(size_t(timeSlabOrdinal) + 1, tElementsPerSlab.size() - 1)]);
         applyVlasovCubatureEnrichment();
         timing.logDuration("next_time_slab", timing.elapsedSince(timingNextTimeSlabStart),
                            {{"completed_slab", std::to_string(timeSlabOrdinal)}});
@@ -3289,7 +3292,8 @@ int main(int argc, char *argv[])
 
           // next time slab
           auto timingNextTimeSlabStart = timing.now();
-          form = form->nextTimeSlab(tWidth, tElements);
+          form = form->nextTimeSlab(tWidth, tElementsPerSlab.empty() ? tElements
+                                            : tElementsPerSlab[std::min<size_t>(size_t(timeSlabOrdinal) + 1, tElementsPerSlab.size() - 1)]);
           applyVlasovCubatureEnrichment();
           timing.logDuration("next_time_slab", timing.elapsedSince(timingNextTimeSlabStart),
                              {{"completed_slab", std::to_string(timeSlabOrdinal)}});
