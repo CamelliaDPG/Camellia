@@ -132,6 +132,8 @@ struct ExplicitSchurOptions
   std::vector<ScoreCandidate> scoreExtra;
   // score only: no solve -- the warm-start iterate is taken as the solution and only the scores are computed
   bool scoreOnly = false;
+  // CAMELLIA_PRECOND_STUDY_AT (TensorVlasovSlab): preconditioner diagnostics at this solve, then exit (12-03)
+  bool precondStudy = false;
   // inflow data oscillation (audit 5, 3.2): the exact-data load minus the projected-data load (test space); if set,
   // osc^2 = dl^T G^-1 dl, element-local, is reported beside eta^2 = J, in total and per velocity band
   std::shared_ptr<TTVector> oscLoad;
@@ -2481,6 +2483,233 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
       std::cout << std::endl;
       return out;
     };
+    // ---- CAMELLIA_PRECOND_STUDY_AT (12-03 preconditioner audit, measurements 2, 3, 5): diagnostics at one solve, then exit.
+    // All in the scaled variables of S~ = P S P (x = P y).  Prints PRECOND lines; writes the low modes' cell means.
+    if (opt.precondStudy)
+    {
+      using V = std::vector<Eigen::VectorXd>;
+      const auto tStudy = clock::now();
+      auto fdot = [&](const V &u, const V &w) { double d = 0; for (size_t a = 0; a < nt; ++a) d += u[a].dot(w[a]); return d; };
+      size_t fB = nt; for (size_t a = 0; a < nt; ++a) if (blocks[a].normal < 0) fB = a;
+      if (fB == nt) throw std::runtime_error("precond study: no field block");
+      const auto &Dinv = jacobiInv();
+      auto pvOf = [&](size_t a, size_t g) {
+        size_t q = g; double pv = 1; const auto &n = blocks[a].global;
+        for (size_t d = 0; d < 4; ++d) { pv *= pf[a][d](q % n[d]); q /= n[d]; }
+        return pv * rAt(a, long(g));
+      };
+      const size_t nF = nbF[0] * nbF[1] * nbF[2] * nbF[3], nCells = cells[0] * cells[1] * cells[2] * cells[3];
+      auto cellLin = [&](const std::array<size_t, 4> &c) { return c[0] + cells[0] * (c[1] + cells[1] * (c[2] + cells[2] * c[3])); };
+      std::vector<Mat> SffInv(nCells), Mcell(nCells); std::vector<std::vector<long>> fIdx(nCells); std::vector<Eigen::VectorXd> pCell(nCells);
+      std::vector<double> genMin(nCells), genMax(nCells);
+      std::vector<bool> selF(nt, false); selF[fB] = true;
+      parallelForEachElement([&](const std::array<size_t, 4> &c, int) {
+        const size_t k = cellLin(c);
+        const Eigen::ArrayXd sqrtD = sep->diagonal[classOf(c)].array().sqrt();
+        const Mat Z = sqrtD.matrix().asDiagonal() * elementBsel(c, selF, true);
+        std::vector<long> idx(nF); Eigen::VectorXd p(nF);
+        for (size_t il = 0; il < nF; ++il) { idx[il] = globalLinear(fB, c, localIndex(blocks[fB].nLocal, il)); p(Eigen::Index(il)) = pvOf(fB, size_t(idx[il])); }
+        const Mat S = p.asDiagonal() * (Z.transpose() * Z) * p.asDiagonal();
+        std::array<Mat, 4> m1;
+        for (size_t d = 0; d < 4; ++d)
+        {
+          const Mat Fd = axes[d].field.block(Eigen::Index(c[d] * nq[d]), Eigen::Index(c[d] * nbF[d]), Eigen::Index(nq[d]), Eigen::Index(nbF[d]));
+          const Eigen::VectorXd w = axes[d].weights.segment(Eigen::Index(c[d] * nq[d]), Eigen::Index(nq[d]));
+          m1[d] = Fd.transpose() * w.asDiagonal() * Fd;
+        }
+        const Mat Mu = kron(m1[3], kron(m1[2], kron(m1[1], m1[0])));   // unscaled field mass
+        const Mat M = p.asDiagonal() * Mu * p.asDiagonal();
+        Eigen::GeneralizedSelfAdjointEigenSolver<Mat> ges(S, M, Eigen::EigenvaluesOnly);
+        genMin[k] = ges.eigenvalues().minCoeff(); genMax[k] = ges.eigenvalues().maxCoeff();
+        SffInv[k] = S.inverse(); fIdx[k] = idx; Mcell[k] = Mu; pCell[k] = p;
+      });
+      {
+        std::vector<double> lo = genMin, hi = genMax; std::sort(lo.begin(), lo.end()); std::sort(hi.begin(), hi.end());
+        std::cout << "PRECOND field cell blocks: eig(S~_ff^K, M~_f^K) min over cells " << lo.front() << " (5%: " << lo[lo.size() / 20] << ", median "
+                  << lo[lo.size() / 2] << "), max over cells " << hi.back() << " (median " << hi[hi.size() / 2] << "); "
+                  << nCells << " cells, " << nF << " field dofs per cell" << std::endl;
+      }
+      auto zeroLike = [&]() { V z(nt); for (size_t a = 0; a < nt; ++a) z[a] = Eigen::VectorXd::Zero(Eigen::Index(fullSize[a])); return z; };
+      auto applyFieldBlocks = [&](const Eigen::VectorXd &rf) {
+        Eigen::VectorXd zf = Eigen::VectorXd::Zero(rf.size());
+        for (size_t k = 0; k < nCells; ++k)
+        {
+          Eigen::VectorXd v(static_cast<Eigen::Index>(nF)); for (size_t i = 0; i < nF; ++i) v(Eigen::Index(i)) = rf(fIdx[k][i]);
+          const Eigen::VectorXd w = SffInv[k] * v; for (size_t i = 0; i < nF; ++i) zf(fIdx[k][i]) = w(Eigen::Index(i));
+        }
+        return zf;
+      };
+      using Op = std::function<V(const V &)>;
+      Op opS = [&](const V &v) { return applyFull(v); };
+      Op opTT = [&](const V &v) { V w = v; w[fB].setZero(); V q = applyFull(w); q[fB].setZero(); return q; };
+      Op precJ = [&](const V &r) { V z(nt); for (size_t a = 0; a < nt; ++a) z[a] = Dinv[a].cwiseProduct(r[a]); return z; };
+      Op precJtt = [&](const V &r) { V z = precJ(r); z[fB].setZero(); return z; };
+      Op precB = [&](const V &r) { V z = precJ(r); z[fB] = applyFieldBlocks(r[fB]); return z; };
+      long innerTotal = 0, innerCalls = 0;
+      const double innerTol = std::getenv("CAMELLIA_PRECOND_INNER_TOL") ? std::atof(std::getenv("CAMELLIA_PRECOND_INNER_TOL")) : 1e-8;
+      Op solveTT = [&](const V &r0) {
+        V x = zeroLike(), r = r0; r[fB].setZero(); V z = precJtt(r), p = z; double rz = fdot(r, z); const double n0 = std::sqrt(fdot(r, r));
+        int k = 0;
+        for (; k < 5000 && std::sqrt(fdot(r, r)) > innerTol * n0 && rz > 0; ++k)
+        {
+          const V q = opTT(p); const double alpha = rz / fdot(p, q);
+          for (size_t a = 0; a < nt; ++a) { x[a] += alpha * p[a]; r[a] -= alpha * q[a]; }
+          z = precJtt(r); const double rzn = fdot(r, z), beta = rzn / rz; rz = rzn;
+          for (size_t a = 0; a < nt; ++a) p[a] = z[a] + beta * p[a];
+        }
+        innerTotal += k; ++innerCalls;
+        return x;
+      };
+      Op precE = [&](const V &r) { V z = solveTT(r); z[fB] = applyFieldBlocks(r[fB]); return z; };
+      // preconditioned CG from a random rhs; Ritz values of M^-1 S from the CG coefficients (as cgEnergy); steps to 1e-8
+      std::mt19937 gen(2026); std::normal_distribution<double> nd;
+      auto randomV = [&](bool fieldToo, bool tracesToo) {
+        V b = zeroLike();
+        for (size_t a = 0; a < nt; ++a) if ((a == fB && fieldToo) || (a != fB && tracesToo)) for (Eigen::Index i = 0; i < b[a].size(); ++i) b[a](i) = nd(gen);
+        return b;
+      };
+      auto pcgRitz = [&](const Op &op, const Op &prec, int steps, const V &b, const std::string &tag) {
+        const auto t1 = clock::now();
+        V x = zeroLike(), r = b, z = prec(r), p = z; double rz = fdot(r, z); const double n0 = std::sqrt(fdot(r, r));
+        std::vector<double> dd, ee; double alphaPrev = 0, betaPrev = 0; int to8 = -1;
+        for (int k = 0; k < steps && rz > 0; ++k)
+        {
+          const V q = op(p); const double pq = fdot(p, q);
+          if (!(pq > 0)) { std::cout << "PRECOND " << tag << ": non-positive curvature at " << k << std::endl; break; }
+          const double alpha = rz / pq;
+          for (size_t a = 0; a < nt; ++a) r[a] -= alpha * q[a];
+          if (to8 < 0 && std::sqrt(fdot(r, r)) < 1e-8 * n0) to8 = k + 1;
+          z = prec(r); const double rzn = fdot(r, z), beta = rzn / rz;
+          dd.push_back(1.0 / alpha + (k > 0 ? betaPrev / alphaPrev : 0.0)); ee.push_back(std::sqrt(std::abs(beta)) / alpha);
+          alphaPrev = alpha; betaPrev = beta; rz = rzn;
+          for (size_t a = 0; a < nt; ++a) p[a] = z[a] + beta * p[a];
+        }
+        const size_t m = dd.size(); Mat T = Mat::Zero(Eigen::Index(m), Eigen::Index(m));
+        for (size_t i = 0; i < m; ++i) { T(Eigen::Index(i), Eigen::Index(i)) = dd[i]; if (i + 1 < m) T(Eigen::Index(i), Eigen::Index(i + 1)) = T(Eigen::Index(i + 1), Eigen::Index(i)) = ee[i]; }
+        const Eigen::VectorXd ev = Eigen::SelfAdjointEigenSolver<Mat>(T, Eigen::EigenvaluesOnly).eigenvalues();
+        std::cout << "PRECOND " << tag << " (" << m << " steps): Ritz [" << ev(0) << ", " << ev(Eigen::Index(m) - 1) << "] kappa >= " << ev(Eigen::Index(m) - 1) / ev(0)
+                  << "; steps to |r| < 1e-8 |r0|: " << (to8 < 0 ? std::string("not reached") : std::to_string(to8)) << " (" << seconds(t1) << " s)" << std::endl;
+        return std::pair<double, double>{ev(0), ev(Eigen::Index(m) - 1)};
+      };
+      const int N = std::getenv("CAMELLIA_PRECOND_STEPS") ? std::atoi(std::getenv("CAMELLIA_PRECOND_STEPS")) : 400;
+      const V bAll = randomV(true, true), bTT = randomV(false, true);
+      for (int s : {N, 2 * N}) pcgRitz(opS, precJ, s, bAll, "Jacobi D^-1 S~");
+      for (int s : {N, 2 * N}) pcgRitz(opTT, precJtt, s, bTT, "Jacobi on the trace block D_tt^-1 S~_tt");
+      for (int s : {N, 2 * N}) pcgRitz(opS, precB, s, bAll, "cheap block (exact field cell blocks + trace Jacobi)");
+      const int NE = std::getenv("CAMELLIA_PRECOND_EXACT_STEPS") ? std::atoi(std::getenv("CAMELLIA_PRECOND_EXACT_STEPS")) : 60;
+      if (NE > 0)
+        for (int s : {NE, 2 * NE})
+        {
+          innerTotal = 0; innerCalls = 0;
+          const auto ev = pcgRitz(opS, precE, s, bAll, "exact block diag(S~_ff, S~_tt)");
+          const double c = std::max(0.0, 1.0 - ev.first);   // lambda_min(B^-1 S) = 1 - sqrt(c), c = 1 - lambda_min(S_ff^-1 S_f)
+          std::cout << "PRECOND coupling: lambda_min(S_ff^-1 S_f) = 1 - (1 - lambda_min)^2 = " << 1.0 - c * c << " (inner trace PCG: "
+                    << double(innerTotal) / std::max(1L, innerCalls) << " steps per call, tolerance " << innerTol << ")" << std::endl;
+        }
+      // low modes of D^-1/2 S~ D^-1/2: Lanczos with full reorthogonalization, Ritz vectors
+      const int NL = std::getenv("CAMELLIA_PRECOND_MODE_STEPS") ? std::atoi(std::getenv("CAMELLIA_PRECOND_MODE_STEPS")) : 250;
+      const int nModes = 8;
+      if (NL > 0)
+      {
+        const auto t1 = clock::now();
+        V dh(nt); for (size_t a = 0; a < nt; ++a) dh[a] = Dinv[a].cwiseSqrt();
+        Op opA = [&](const V &v) { V w(nt); for (size_t a = 0; a < nt; ++a) w[a] = dh[a].cwiseProduct(v[a]); V q = applyFull(w); for (size_t a = 0; a < nt; ++a) q[a] = dh[a].cwiseProduct(q[a]); return q; };
+        std::vector<V> Qb; std::vector<double> al, be;
+        V q = bAll; { const double n = std::sqrt(fdot(q, q)); for (auto &e : q) e /= n; }
+        for (int k = 0; k < NL; ++k)
+        {
+          Qb.push_back(q);
+          V w = opA(q);
+          const double a = fdot(w, q); al.push_back(a);
+          for (const auto &qq : Qb) { const double h = fdot(w, qq); for (size_t b = 0; b < nt; ++b) w[b] -= h * qq[b]; }   // full reorthogonalization
+          for (const auto &qq : Qb) { const double h = fdot(w, qq); for (size_t b = 0; b < nt; ++b) w[b] -= h * qq[b]; }
+          const double bn = std::sqrt(fdot(w, w)); be.push_back(bn);
+          if (!(bn > 0)) break;
+          for (auto &e : w) e /= bn; q = w;
+        }
+        const size_t m = al.size(); Mat T = Mat::Zero(Eigen::Index(m), Eigen::Index(m));
+        for (size_t i = 0; i < m; ++i) { T(Eigen::Index(i), Eigen::Index(i)) = al[i]; if (i + 1 < m) T(Eigen::Index(i), Eigen::Index(i + 1)) = T(Eigen::Index(i + 1), Eigen::Index(i)) = be[i]; }
+        Eigen::SelfAdjointEigenSolver<Mat> es(T);
+        // base (coarse) field space: per axis, the base interval of each fine cell (weight inheritance), Legendre degree < nbF
+        std::array<std::vector<std::pair<double, double>>, 4> base;
+        std::array<std::vector<size_t>, 4> baseIdx; std::array<size_t, 4> nBase{};
+        for (size_t d = 0; d < 4; ++d)
+        {
+          base[d] = weightCells(axes[d].vertices, norm, d);
+          std::vector<std::pair<double, double>> uniq;
+          for (const auto &ab : base[d])
+          {
+            size_t j = 0; while (j < uniq.size() && !(std::abs(uniq[j].first - ab.first) < 1e-12 && std::abs(uniq[j].second - ab.second) < 1e-12)) ++j;
+            if (j == uniq.size()) uniq.push_back(ab);
+            baseIdx[d].push_back(j);
+          }
+          nBase[d] = uniq.size();
+        }
+        auto legendreP = [](int k, double z) { double p0 = 1, p1 = z; if (k == 0) return 1.0; for (int j = 2; j <= k; ++j) { const double p2 = ((2 * j - 1) * z * p1 - (j - 1) * p0) / j; p0 = p1; p1 = p2; } return p1; };
+        // per axis and fine cell: A (nbF x nbF): coarse Legendre coefficient (2k+1)/H int v L_k from the fine field coefficients;
+        // mean factor m (1 x nbF): (1/h) int phi
+        std::array<std::vector<Mat>, 4> Aproj, meanF;
+        for (size_t d = 0; d < 4; ++d)
+          for (size_t c = 0; c < cells[d]; ++c)
+          {
+            const Mat Fd = axes[d].field.block(Eigen::Index(c * nq[d]), Eigen::Index(c * nbF[d]), Eigen::Index(nq[d]), Eigen::Index(nbF[d]));
+            const Eigen::VectorXd w = axes[d].weights.segment(Eigen::Index(c * nq[d]), Eigen::Index(nq[d]));
+            const Eigen::VectorXd x = axes[d].points.segment(Eigen::Index(c * nq[d]), Eigen::Index(nq[d]));
+            const double A0 = base[d][c].first, H = base[d][c].second - base[d][c].first, h = axes[d].vertices[c + 1] - axes[d].vertices[c];
+            Mat L(Eigen::Index(nq[d]), Eigen::Index(nbF[d]));
+            for (size_t i = 0; i < nq[d]; ++i) for (size_t k = 0; k < nbF[d]; ++k) L(Eigen::Index(i), Eigen::Index(k)) = legendreP(int(k), 2.0 * (x(Eigen::Index(i)) - A0) / H - 1.0);
+            Mat A = L.transpose() * w.asDiagonal() * Fd;
+            for (size_t k = 0; k < nbF[d]; ++k) A.row(Eigen::Index(k)) *= double(2 * k + 1) / H;
+            Aproj[d].push_back(A);
+            meanF[d].push_back(Mat((w.transpose() * Fd) / h));
+          }
+        const char *outPath = std::getenv("CAMELLIA_PRECOND_STUDY_OUT");
+        std::ofstream csv(outPath ? outPath : "precond_modes.csv");
+        csv << "mode,lambda,cx,ct,cux,cuz,x,t,ux,uz,mean\n";
+        for (int j = 0; j < std::min<int>(nModes, int(m)); ++j)
+        {
+          const Eigen::VectorXd s = es.eigenvectors().col(j);
+          V y = zeroLike(); for (size_t i = 0; i < m; ++i) for (size_t a = 0; a < nt; ++a) y[a] += s(Eigen::Index(i)) * Qb[i][a];
+          const V Ay = opA(y); double res = 0; for (size_t a = 0; a < nt; ++a) res += (Ay[a] - es.eigenvalues()(j) * y[a]).squaredNorm();
+          double nf = y[fB].squaredNorm(), nAll = fdot(y, y);
+          // unscaled field part x_f = P (D^-1/2 y)_f; its L2 norm, the base-mesh projection's, cell means
+          const Eigen::VectorXd uf = dh[fB].cwiseProduct(y[fB]);
+          std::map<std::array<size_t, 4>, Eigen::VectorXd> coarse;
+          double v2 = 0;
+          for (size_t c3 = 0; c3 < cells[3]; ++c3) for (size_t c2 = 0; c2 < cells[2]; ++c2) for (size_t c1 = 0; c1 < cells[1]; ++c1) for (size_t c0 = 0; c0 < cells[0]; ++c0)
+          {
+            const std::array<size_t, 4> c{c0, c1, c2, c3}; const size_t k = cellLin(c);
+            Eigen::VectorXd xk(static_cast<Eigen::Index>(nF)); for (size_t i = 0; i < nF; ++i) xk(Eigen::Index(i)) = pCell[k](Eigen::Index(i)) * uf(fIdx[k][i]);
+            v2 += xk.dot(Mcell[k] * xk);
+            const Eigen::VectorXd ck = kron(Aproj[3][c3], kron(Aproj[2][c2], kron(Aproj[1][c1], Aproj[0][c0]))) * xk;
+            const std::array<size_t, 4> bc{baseIdx[0][c0], baseIdx[1][c1], baseIdx[2][c2], baseIdx[3][c3]};
+            auto it = coarse.find(bc); if (it == coarse.end()) coarse[bc] = ck; else it->second += ck;
+            const double mean = (kron(meanF[3][c3], kron(meanF[2][c2], kron(meanF[1][c1], meanF[0][c0]))) * xk)(0);
+            csv << j << ',' << es.eigenvalues()(j) << ',' << c0 << ',' << c1 << ',' << c2 << ',' << c3 << ','
+                << 0.5 * (axes[0].vertices[c0] + axes[0].vertices[c0 + 1]) << ',' << 0.5 * (axes[1].vertices[c1] + axes[1].vertices[c1 + 1]) << ','
+                << 0.5 * (axes[2].vertices[c2] + axes[2].vertices[c2 + 1]) << ',' << 0.5 * (axes[3].vertices[c3] + axes[3].vertices[c3 + 1]) << ',' << mean << '\n';
+          }
+          double p2 = 0;
+          for (const auto &kv : coarse)
+          {
+            std::array<double, 4> H; for (size_t d = 0; d < 4; ++d) { size_t c = 0; while (baseIdx[d][c] != kv.first[d]) ++c; H[d] = base[d][c].second - base[d][c].first; }
+            for (Eigen::Index i = 0; i < kv.second.size(); ++i)
+            {
+              size_t q = size_t(i); double wnorm = 1;
+              for (size_t d = 0; d < 4; ++d) { const size_t kk = q % nbF[d]; q /= nbF[d]; wnorm *= H[d] / double(2 * kk + 1); }
+              p2 += kv.second(i) * kv.second(i) * wnorm;
+            }
+          }
+          std::cout << "PRECOND mode " << j << ": lambda(D^-1/2 S~ D^-1/2) " << es.eigenvalues()(j) << " residual " << std::sqrt(res)
+                    << "; field share of |y|^2 " << nf / nAll << "; base-mesh field projection captures " << (v2 > 0 ? std::sqrt(p2 / v2) : 0.0)
+                    << " of the field part's L2 norm" << std::endl;
+        }
+        std::cout << "PRECOND Lanczos (" << m << " steps, full reorthogonalization): lambda_max " << es.eigenvalues()(Eigen::Index(m) - 1)
+                  << ", base mesh " << nBase[0] << " x " << nBase[1] << " x " << nBase[2] << " x " << nBase[3] << " (" << seconds(t1) << " s)" << std::endl;
+      }
+      std::cout << "PRECOND study done (" << seconds(tStudy) << " s)" << std::endl;
+      std::exit(0);
+    }
     // scoreOnly without an iterate (the loop's union mesh, CAMELLIA_SCORE_FAST): no solve; a zero placeholder solution,
     // since only the candidates' J values are wanted
     auto zeroSolution = [&]() {

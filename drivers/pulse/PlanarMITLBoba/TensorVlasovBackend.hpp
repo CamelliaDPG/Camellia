@@ -192,8 +192,11 @@ makeTensorVlasovBackend(std::shared_ptr<TensorVlasovBackendState> state)
         t0 = std::min(t0, nodes(0, n, 1)); t1 = std::max(t1, nodes(0, n, 1));
       }
       std::vector<Eigen::Index> is, js;
-      for (Eigen::Index i = 0; i < xp.size(); ++i) if (xp(i) > x0 && xp(i) < x1) is.push_back(i);
-      for (Eigen::Index j = 0; j < tp.size(); ++j) if (tp(j) > t0 && tp(j) < t1) js.push_back(j);
+      // points strictly inside the cell; a point on a cell boundary (a coarser target mesh: its Gauss midpoint on a
+      // configuration vertex, CAMELLIA_COARSE_OP_TEST_AT) is taken from the first cell that has it
+      const double ex = 1e-12 * (1 + std::abs(x1)), et = 1e-12 * (1 + std::abs(t1));
+      for (Eigen::Index i = 0; i < xp.size(); ++i) if (xp(i) > x0 - ex && xp(i) < x1 + ex) is.push_back(i);
+      for (Eigen::Index j = 0; j < tp.size(); ++j) if (tp(j) > t0 - et && tp(j) < t1 + et) js.push_back(j);
       const int n = int(is.size() * js.size());
       if (n == 0) continue;
       Camellia::FieldContainer<double> ref(n, 2);
@@ -216,8 +219,9 @@ makeTensorVlasovBackend(std::shared_ptr<TensorVlasovBackendState> state)
         E->values(ev, basisCache); B->values(bv, basisCache);
         for (int k = 0; k < n; ++k)
         {
-          Ex(is[size_t(k) % is.size()], js[size_t(k) / is.size()]) = ev(0, k);
-          By(is[size_t(k) % is.size()], js[size_t(k) / is.size()]) = bv(0, k);
+          const Eigen::Index ii = is[size_t(k) % is.size()], jj = js[size_t(k) / is.size()];
+          if (std::isfinite(Ex(ii, jj))) continue;   // a boundary point already taken from a neighbouring cell
+          Ex(ii, jj) = ev(0, k); By(ii, jj) = bv(0, k);
         }
       }
       else
@@ -225,6 +229,7 @@ makeTensorVlasovBackend(std::shared_ptr<TensorVlasovBackendState> state)
         ++fallbackCells;   // the reference axes are not (x, t) on this cell: point evaluation
         for (auto i : is) for (auto j : js)
         {
+          if (std::isfinite(Ex(i, j))) continue;
           Ex(i, j) = E->evaluate(configurationMesh, xp(i), tp(j));
           By(i, j) = B->evaluate(configurationMesh, xp(i), tp(j));
         }
@@ -336,6 +341,61 @@ makeTensorVlasovBackend(std::shared_ptr<TensorVlasovBackendState> state)
     // incoming trace -- solve the slab once on each one-direction refinement (all cells of x, t, u_x or u_z bisected) and
     // score it against this solution (CoarseScore: rho = 1 - J_fine(u_fine) / J_fine(P u_coarse)).  Linear solves only;
     // nothing feeds back.  The log line before each score names the direction.
+    // CAMELLIA_COARSE_OP_TEST_AT="slab:substep" (12-03 preconditioner audit, measurement 4): Galerkin vs rediscretized
+    // coarse operator.  For random coarse vectors u on the base mesh (CAMELLIA_WEIGHT_BASE_MESH), the quadratic forms
+    // q_c(u) = u^T S_c u (base mesh, its own S in the fixed norm) and q_f(Q u) = (Q u)^T S (Q u) (this mesh; Q the scoring
+    // prolongation, new-face traces field-defined; also with the new-face traces minimized), each from the score's J
+    // values: q(y) = (J(2y) - 2 J(y) + J0) / 2.  Three kinds of u: fields only, traces only, both.  Frozen data of this
+    // substep.  Prints COARSEOP lines.
+    if (const char *co = std::getenv("CAMELLIA_COARSE_OP_TEST_AT"))
+    {
+      int cs = -1, ck = -1; std::sscanf(co, "%d:%d", &cs, &ck);
+      if (cs == state->slabOrdinal && ck == substep + 1)
+      {
+        TestNormWeight wb; applyWeightBaseFromEnvironment(wb);
+        if (wb.weightBase[0].empty()) throw std::runtime_error("CAMELLIA_COARSE_OP_TEST_AT needs CAMELLIA_WEIGHT_BASE_MESH");
+        std::vector<std::vector<double>> bv(4);
+        bv[0] = wb.weightBase[0]; bv[2] = wb.weightBase[2]; bv[3] = wb.weightBase[3];
+        const auto &tv = slab.axes()[1].vertices; const int nbt = std::max(1, wb.weightBaseTCells);
+        for (int k = 0; k <= nbt; ++k) bv[1].push_back(tv.front() + (tv.back() - tv.front()) * double(k) / nbt);
+        auto prepare = [&](TensorVlasovSlab &s) {
+          if (state->previousSlab && state->previousSlab->solved()) s.setInitialTraceProlongated(*state->previousSlab);
+          Eigen::MatrixXd Ec, Bc; sampleFields(s, Ec, Bc); s.setFields(Ec, Bc, state->fieldTolerance);
+          s.setInflowDensity(state->inflowDensity()); s.setSlabOrdinal(state->slabOrdinal);
+        };
+        TensorVlasovSlab coarse(state->problem, bv);
+        prepare(coarse);
+        std::cout << "COARSEOP: base-mesh solve for the block structure" << std::endl;
+        coarse.solve();
+        const auto structure = coarse.scoreDump();
+        std::vector<std::vector<double>> fv; for (const auto &ax : slab.axes()) fv.push_back(ax.vertices);
+        TensorVlasovSlab fine(state->problem, fv);
+        prepare(fine);
+        std::mt19937 gen(7); std::normal_distribution<double> nd;
+        const int nVec = std::getenv("CAMELLIA_COARSE_OP_VECTORS") ? std::atoi(std::getenv("CAMELLIA_COARSE_OP_VECTORS")) : 3;
+        for (int kind = 0; kind < 3; ++kind)
+          for (int v = 0; v < nVec; ++v)
+          {
+            CoarseScore::SlabDump u = structure, u2 = structure;
+            for (size_t b = 0; b < u.blocks.size(); ++b)
+            {
+              const bool isField = u.blocks[b].normal < 0;
+              const bool on = kind == 2 || (kind == 0 && isField) || (kind == 1 && !isField);
+              for (Eigen::Index i = 0; i < u.blocks[b].values.size(); ++i) u.blocks[b].values(i) = on ? nd(gen) : 0.0;
+              u2.blocks[b].values = 2.0 * u.blocks[b].values;
+            }
+            const char *kindName[3] = {"fields", "traces", "both"};
+            // coarse: q_c(u) on the base mesh itself (prolongation = identity, no new faces)
+            coarse.setScoreCoarse(u); coarse.clearScoreCandidates(); coarse.addScoreCandidate("2u", u2); coarse.setScoreOnlyNext();
+            std::cout << "COARSEOP vector " << kindName[kind] << " " << v << ": base mesh" << std::endl;
+            coarse.solve();
+            // fine: q_f(Q u) on this mesh (no solve: J of the prolongated candidates only)
+            fine.setScoreCoarse(u); fine.clearScoreCandidates(); fine.addScoreCandidate("2u", u2); fine.setScoreOnlyNext();
+            std::cout << "COARSEOP vector " << kindName[kind] << " " << v << ": this mesh" << std::endl;
+            fine.solve();
+          }
+      }
+    }
     // CAMELLIA_SCORE_FROZEN_SUBSTEP=k: score only at substep k of each slab (1-based)
     // =last: the substep the fixed point will stop after -- its change already below the fixed-point tolerance (past
     // the minimum), or the substep cap CAMELLIA_SCORE_MAX_SUBSTEPS (default 10) reached

@@ -380,6 +380,13 @@ public:
       else std::cout << "tt_slab score: no coarse solution at " << path << std::endl;
     }
     if (_scoreOnlyNext) { ex.scoreOnly = true; _scoreOnlyNext = false; }
+    // CAMELLIA_PRECOND_STUDY_AT="slab:solve" (1-based solve count within the slab): preconditioner diagnostics, then exit
+    ++_solveCount;
+    if (const char *ps = std::getenv("CAMELLIA_PRECOND_STUDY_AT"))
+    {
+      int s = -1, k = -1; std::sscanf(ps, "%d:%d", &s, &k);
+      if (s == _slabOrdinal && k == _solveCount) ex.precondStudy = true;
+    }
     // CAMELLIA_INFLOW_OSC=1: report the inflow data oscillation in the energy norm (exact-data load minus this load)
     if (std::getenv("CAMELLIA_INFLOW_OSC") && _problem.inflowTraceProjection)
     {
@@ -502,5 +509,6 @@ private:
   std::shared_ptr<CoarseScore::SlabDump> _scoreCoarse;
   std::vector<std::pair<std::string, CoarseScore::SlabDump>> _scoreExtra;
   bool _scoreOnlyNext = false;
+  int _solveCount = 0;   // solves of this slab (CAMELLIA_PRECOND_STUDY_AT)
 };
 } // namespace PlanarMITLBoba
