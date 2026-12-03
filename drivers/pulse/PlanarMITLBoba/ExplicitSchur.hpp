@@ -2154,31 +2154,45 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
   //                with a safety factor (CAMELLIA_EXPLICIT_S_ES_SAFETY, default 1.25) by the staged test
   //   2 cap:       energyCGSteps reached, undecided (treated as failed)
   // Ritz values of the preconditioned operator give lambda_max(S~) <= lambda_max(D^-1 S~) max(D) for the rounding rules.
-  auto cgEnergy = [&](const std::vector<Eigen::VectorXd> &r0, double J) {
+  // Correcting mode (dOut != nullptr; 12-03 audit, 5.1): the check's iterate d (S~ d ~ r) is accumulated, so y + d is a
+  // better iterate with J(y + d) = J(y) - sum; the check does not stop at the rigorous failure (a failed check simply
+  // continues as the correction), and it stops once the corrected iterate's estimated error -- the last 8 terms, as in
+  // the solve -- is below (theta / (2 safety))^2 (J - sum): status 0 then means "y + d passes", *tailOut its e_s^2.
+  auto cgEnergy = [&](const std::vector<Eigen::VectorXd> &r0, double J, std::vector<Eigen::VectorXd> *dOut = nullptr,
+                      double *tailOut = nullptr, double safety = 1.25) {
     auto fdot = [&](const std::vector<Eigen::VectorXd> &u, const std::vector<Eigen::VectorXd> &w) { double d = 0; for (size_t a = 0; a < nt; ++a) d += u[a].dot(w[a]); return d; };
     const auto &dinv = jacobiInv();
     std::vector<Eigen::VectorXd> r = r0, z(nt), p(nt);
     for (size_t a = 0; a < nt; ++a) { z[a] = dinv[a].cwiseProduct(r[a]); p[a] = z[a]; }
+    if (dOut) { dOut->assign(nt, Eigen::VectorXd()); for (size_t a = 0; a < nt; ++a) (*dOut)[a] = Eigen::VectorXd::Zero(r[a].size()); }
+    const int maxSteps = dOut ? std::max(opt.energyCGSteps, 2000) : opt.energyCGSteps;
     double rz = fdot(r, z), sum = 0, alphaPrev = 0, betaPrev = 0;
     std::vector<double> terms, dd, ee;
     int k = 0, status = 2;
-    while (k < opt.energyCGSteps && rz > 0)
+    while (k < maxSteps && rz > 0)
     {
       const auto q = applyFull(p);
       const double alpha = rz / fdot(p, q);
       terms.push_back(alpha * rz); sum += alpha * rz;
+      if (dOut) for (size_t a = 0; a < nt; ++a) (*dOut)[a] += alpha * p[a];
       for (size_t a = 0; a < nt; ++a) { r[a] -= alpha * q[a]; z[a] = dinv[a].cwiseProduct(r[a]); }
       const double rzNew = fdot(r, z), beta = rzNew / rz;
       dd.push_back(1.0 / alpha + (k > 0 ? betaPrev / alphaPrev : 0.0)); ee.push_back(std::sqrt(std::abs(beta)) / alpha);
       alphaPrev = alpha; betaPrev = beta;
       for (size_t a = 0; a < nt; ++a) p[a] = z[a] + beta * p[a];
       rz = rzNew; ++k;
-      if (opt.theta > 0 && std::sqrt(sum) > opt.theta * std::sqrt(std::max(0.0, J - sum))) { status = 1; break; }
+      if (!dOut && opt.theta > 0 && std::sqrt(sum) > opt.theta * std::sqrt(std::max(0.0, J - sum))) { status = 1; break; }
       if (k >= 8)
       {
         double tail = 0;
         for (size_t j = terms.size() - 8; j < terms.size(); ++j) tail += terms[j];
-        if (tail < opt.energyCGTolerance * sum) { status = 0; break; }
+        if (dOut)
+        {
+          const double bound = opt.theta / (2.0 * safety);
+          if (opt.theta > 0 && tail <= bound * bound * std::max(0.0, J - sum)) { status = 0; if (tailOut) *tailOut = tail; break; }
+          if (tailOut) *tailOut = tail;
+        }
+        else if (tail < opt.energyCGTolerance * sum) { status = 0; break; }
       }
     }
     if (!dd.empty())
@@ -2195,7 +2209,7 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
   // J(0) = l^T G^{-1} l from one element loop per run.  CAMELLIA_EXPLICIT_S_J_CHECK: also the element loop, for comparison.
   auto reportEnergy = [&](const std::string &tag, const std::vector<TTVector> &y, const std::vector<Eigen::VectorXd> &yFull,
                           const std::vector<Eigen::VectorXd> &cFull, const std::vector<Eigen::VectorXd> &Sy,
-                          const std::vector<Eigen::VectorXd> &r) {
+                          const std::vector<Eigen::VectorXd> &r, std::vector<Eigen::VectorXd> *dOut = nullptr, double safety = 1.25) {
     const auto te = clock::now();
     double rn2 = 0, cy = 0, ySy = 0;
     for (size_t a = 0; a < nt; ++a) { rn2 += r[a].squaredNorm(); cy += cFull[a].dot(yFull[a]); ySy += yFull[a].dot(Sy[a]); }
@@ -2205,6 +2219,20 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
       const double Jloop = energyJ(y);
       std::cout << "explicit_S energy J check: identity " << std::setprecision(12) << J << " element loop " << Jloop
                 << std::setprecision(6) << " (relative difference " << std::abs(J - Jloop) / Jloop << ")" << std::endl;
+    }
+    if (dOut)
+    {
+      // correcting check: the result describes the corrected iterate y + d (J - sum; e_s^2 ~ the last 8 terms)
+      double tail = -1;
+      const auto cg = cgEnergy(r, J, dOut, &tail, safety);
+      const int status = int(cg[1]);
+      const double Jc = J - cg[0], esC = std::sqrt(std::max(0.0, tail)), etaC = std::sqrt(std::max(0.0, Jc - std::max(0.0, tail)));
+      std::cout << "explicit_S energy " << tag << " (correcting check): J " << std::setprecision(12) << J << " -> " << Jc << std::setprecision(6)
+                << " sqrt(J/J0)=" << std::sqrt(Jc) / s0 << " PCG (" << int(cg[2]) << " steps, " << (jacobiExact ? "exact Jacobi" : "no Jacobi")
+                << "): e_s(y)/sqrt(J0) >= " << std::sqrt(cg[0]) / s0 << "; corrected e_s/sqrt(J0) ~ " << esC / s0 << " eta/sqrt(J0) ~ " << etaC / s0
+                << " e_s/eta ~ " << (etaC > 0 ? esC / etaC : std::numeric_limits<double>::infinity()) << " ("
+                << (status == 0 ? "converged estimate" : "step cap") << ") (" << seconds(te) << " s)" << std::endl;
+      return EnergyBrackets{Jc, esC, esC, etaC, etaC, esC, etaC, status == 0 ? 0 : 2};
     }
     const auto cg = cgEnergy(r, J);
     const int status = int(cg[1]);
@@ -2491,8 +2519,18 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
       std::vector<Eigen::VectorXd> cF(nt);
       for (size_t a = 0; a < nt; ++a) { cF[a] = toFull(ct[a]); target[a] = cF[a] - Sy[a]; rn += target[a].squaredNorm(); cn += cF[a].squaredNorm(); }
       rn = std::sqrt(rn);
-      const auto E = reportEnergy(it == 0 ? "solve" : "pass " + std::to_string(it), yVec(yS), yFull, cF, Sy, target);
       const double esSafety = std::getenv("CAMELLIA_EXPLICIT_S_ES_SAFETY") ? std::atof(std::getenv("CAMELLIA_EXPLICIT_S_ES_SAFETY")) : 1.25;
+      // full-vector PCG: the check's own PCG iterate corrects y (CAMELLIA_EXPLICIT_S_CHECK_CORRECT=0: the old check)
+      const bool correctCheck = fullPCG && opt.theta > 0
+                                && !(std::getenv("CAMELLIA_EXPLICIT_S_CHECK_CORRECT") && std::atoi(std::getenv("CAMELLIA_EXPLICIT_S_CHECK_CORRECT")) == 0);
+      std::vector<Eigen::VectorXd> dCorr;
+      const auto E = reportEnergy(it == 0 ? "solve" : "pass " + std::to_string(it), yVec(yS), yFull, cF, Sy, target,
+                                  correctCheck ? &dCorr : nullptr, esSafety);
+      if (correctCheck && dCorr.size() == nt)
+      {
+        const double roundTol = std::getenv("CAMELLIA_EXPLICIT_S_PCG_ROUND") ? std::atof(std::getenv("CAMELLIA_EXPLICIT_S_PCG_ROUND")) : 1e-6;
+        for (size_t a = 0; a < nt; ++a) { yFull[a] += dCorr[a]; yS(a) = toTT(yFull[a], system.sizes[a + 1], roundTol); }
+      }
       // accepted: a converged estimate, with the safety factor, below theta eta (eta from J - (safety e_s)^2)
       const bool checkPassed = opt.theta > 0 && E.status == 0
                                && esSafety * E.esEst <= opt.theta * std::sqrt(std::max(0.0, E.J - esSafety * esSafety * E.esEst * E.esEst));
