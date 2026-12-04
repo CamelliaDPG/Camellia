@@ -1598,7 +1598,9 @@ Teuchos::RCP<VlasovSpaceTimeFormulation> getFormulation1D1T2V(const double c,
                                                               const int numSpatialRefinements = 0,
                                                               const double L2WeightGraphConstantModeRatio = 1.0,
                                                               const bool fullTensorTestBasis = false,
-                                                              const double outflowFaceTheta = 0.0)
+                                                              const double outflowFaceTheta = 0.0,
+                                                              const bool L2WeightGraphInheritFromBaseMesh = false,
+                                                              const int L2WeightGraphInheritTimeElements = -1)
 {
   Teuchos::RCP<ConfigurationSpaceFormulationMaxwell1D2V> configForm = Teuchos::rcp(new ConfigurationSpaceFormulationMaxwell1D2V(q, eps0) );
   
@@ -1640,7 +1642,28 @@ Teuchos::RCP<VlasovSpaceTimeFormulation> getFormulation1D1T2V(const double c,
   Teuchos::RCP<VlasovSpaceTimeFormulation> form;
   
   EBasisFamily basisFamily = useSerendipity ? BASIS_FAMILY_SERENDIPITY : BASIS_FAMILY_HIERARCHICAL;
-    
+
+  // inherited weight: the transport-scale weight (and separable scales) of each cell are those of its base-mesh cell
+  // (the mesh before numUniformRefinements), so the test norm does not change under the uniform refinements.  With
+  // L2WeightGraphInheritTimeElements > 0, the reference grid in t has that many elements over the slab instead of
+  // tElements (for refining t alone below the base mesh; nextTimeSlab gives later slabs their own temporal vertices).
+  std::vector<std::vector<double>> referenceVertices;
+  if (L2WeightGraphInheritFromBaseMesh)
+  {
+    std::set<double> xs;
+    for (IndexType v=0; v<spatialMeshTopo->getEntityCount(0); v++) xs.insert(spatialMeshTopo->getVertex(v)[0]);
+    std::vector<double> referenceTemporalVertices = temporalVertices;
+    if (L2WeightGraphInheritTimeElements > 0)
+    {
+      TEUCHOS_TEST_FOR_EXCEPTION(tElements % L2WeightGraphInheritTimeElements != 0, std::invalid_argument,
+                                 "L2WeightGraphInheritTimeElements must divide tElements");
+      referenceTemporalVertices.resize(L2WeightGraphInheritTimeElements + 1);
+      for (int i=0; i<=L2WeightGraphInheritTimeElements; i++)
+        referenceTemporalVertices[i] = temporalVertices[i * (tElements / L2WeightGraphInheritTimeElements)];
+    }
+    referenceVertices = {std::vector<double>(xs.begin(), xs.end()), referenceTemporalVertices, velocitySpaceVertices_x, velocitySpaceVertices_y};
+  }
+
   form = Teuchos::rcp(new RelativisticVlasovSpaceTimeFormulation(c, q, m, configForm, spatialMeshTopo,
                                                                  temporalVertices,
                                                                  velocitySpaceVertices_x,
@@ -1658,7 +1681,7 @@ Teuchos::RCP<VlasovSpaceTimeFormulation> getFormulation1D1T2V(const double c,
                                                                  L2WeightGraphTransportScale,
                                                                  L2WeightGraphAccelerationBounds, separableGraphTestNorm,
                                                                  L2WeightGraphConstantModeRatio,
-                                                                 fullTensorTestBasis, outflowFaceTheta));
+                                                                 fullTensorTestBasis, outflowFaceTheta, referenceVertices));
   if (gEnforcePositivity)
   {
     form->setProximalGalerkinParameters(gProximalGalerkinAlpha0, gProximalGalerkinAlphaMultiplier);
@@ -2023,6 +2046,15 @@ int main(int argc, char *argv[])
     cmdp.setOption("matrixFreeQuadratureEnrichment", &matrixFreeQuadratureEnrichment,
                    "Quadrature enrichment of the matrix-free operator: n_k + ceil(enrichment / 2) Gauss points per direction");
     double L2WeightGraphOutflowFaceTheta = 0.0;
+    bool L2WeightGraphInheritFromBaseMesh = false;
+    cmdp.setOption("L2WeightGraphInheritFromBaseMesh", "L2WeightGraphFromOwnCell", &L2WeightGraphInheritFromBaseMesh,
+                   "With L2WeightGraphTransportScale: evaluate the weight (and the separable scales) on each cell's base-mesh cell, "
+                   "the mesh before numUniformRefinements (per slab and substep in t), so the test norm does not change under "
+                   "the uniform refinements (inherited weight)");
+    int L2WeightGraphInheritTimeElements = -1;
+    cmdp.setOption("L2WeightGraphInheritTimeElements", &L2WeightGraphInheritTimeElements,
+                   "With L2WeightGraphInheritFromBaseMesh, if positive: the reference grid in t has this many elements per slab "
+                   "(dividing tElements), so that t can be refined below the base mesh (first slab only; later slabs use tElements)");
     double L2WeightGraphPerCellAccelerationFloor = 0.0;
     int L2WeightGraphPerCellAccelerationNeighborhood = 0;
     double L2WeightGraphPerCellAccelerationMixedSignFactor = 1.0;
@@ -2501,7 +2533,7 @@ int main(int argc, char *argv[])
                                      L2WeightGraphMeshScale, L2WeightGraphDirectionScales,
                                      L2WeightGraphTransportScale, L2WeightGraphAccelerationBounds, separableGraphTestNorm,
                                      numSpatialRefinements, L2WeightGraphConstantModeRatio, useFullTensorTestBasis,
-                                     L2WeightGraphOutflowFaceTheta);
+                                     L2WeightGraphOutflowFaceTheta, L2WeightGraphInheritFromBaseMesh, L2WeightGraphInheritTimeElements);
     if (useBoxMesh && (boxVelocityRefinements > 0))
     {
       // anisotropic refinement of the first slab: bisect in u_x only, within a band of u_x that narrows each round.
@@ -2751,6 +2783,8 @@ int main(int argc, char *argv[])
       {
         suffix << "_transportScale" << L2WeightGraphTransportScale;
         for (double bound : L2WeightGraphAccelerationBounds) suffix << "_a" << bound;
+        if (L2WeightGraphInheritFromBaseMesh) suffix << "_inherited";
+        if (L2WeightGraphInheritFromBaseMesh && (L2WeightGraphInheritTimeElements > 0)) suffix << "_refT" << L2WeightGraphInheritTimeElements;
       }
     }
     

@@ -22,12 +22,42 @@
 #include "SeparableTensorIP.h"
 #include "SolutionMomentFunction.h"
 
+#include <algorithm>
+
 using namespace Camellia;
 using std::vector;
 using std::string;
 
 namespace
 {
+  //! The box [lo, hi] of cell cellOrdinal (from its physical nodes), or, in each direction d with a nonempty
+  //! referenceVertices[d], the reference interval containing the cell's center in that direction.
+  void cellBox(const FieldContainer<double> &nodes, int cellOrdinal, int dim,
+               const vector<vector<double>> &referenceVertices, vector<double> &lo, vector<double> &hi)
+  {
+    const int numNodes = nodes.dimension(1);
+    for (int d=0; d<dim; d++)
+    {
+      lo[d] = hi[d] = nodes(cellOrdinal,0,d);
+      for (int node=1; node<numNodes; node++)
+      {
+        lo[d] = std::min(lo[d], nodes(cellOrdinal,node,d));
+        hi[d] = std::max(hi[d], nodes(cellOrdinal,node,d));
+      }
+      if (d < int(referenceVertices.size()) && !referenceVertices[d].empty())
+      {
+        const vector<double> &ref = referenceVertices[d];
+        const double center = 0.5 * (lo[d] + hi[d]);
+        int i = int(std::upper_bound(ref.begin(), ref.end(), center) - ref.begin()) - 1;
+        i = std::max(0, std::min(i, int(ref.size()) - 2));
+        TEUCHOS_TEST_FOR_EXCEPTION(lo[d] < ref[i] - 1e-12 * (ref.back() - ref.front()) ||
+                                   hi[d] > ref[i+1] + 1e-12 * (ref.back() - ref.front()), std::invalid_argument,
+                                   "cell is not contained in a reference cell in direction " << d);
+        lo[d] = ref[i]; hi[d] = ref[i+1];
+      }
+    }
+  }
+
   //! alpha_K = max(alpha, scale / h_x^2) on each element, where h_x is the element's extent in the first (spatial)
   //! coordinate.  The transport part of the graph norm scales like (|beta| / h)^2, so on a graded spatial mesh a fixed
   //! alpha that controls the large elements leaves the small ones under-weighted; this keeps alpha at least that
@@ -123,6 +153,7 @@ namespace
   public:
     bool _velocityTermsOnly = false; // the x- and t-terms moved to outflow-face terms (OutflowFaceWeight)
     vector<FunctionPtr> _accelerationScales; // if nonempty: per-cell scales (constant on each cell) in place of the bounds
+    vector<vector<double>> _referenceVertices; // if nonempty: evaluate on the reference cell containing each cell (see cellBox)
     TransportScaleL2Weight(double alpha, double scale, double c, int spaceDim, int velocityDim, const vector<double> &accelerationBounds,
                            bool velocityTermsOnly = false)
     : TFunction<double>(0), _alpha(alpha), _scale(scale), _c(c), _spaceDim(spaceDim), _velocityDim(velocityDim), _accelerationBounds(accelerationBounds),
@@ -145,15 +176,7 @@ namespace
       }
       for (int cellOrdinal=0; cellOrdinal<numCells; cellOrdinal++)
       {
-        for (int d=0; d<dim; d++)
-        {
-          lo[d] = hi[d] = nodes(cellOrdinal,0,d);
-          for (int node=1; node<numNodes; node++)
-          {
-            lo[d] = std::min(lo[d], nodes(cellOrdinal,node,d));
-            hi[d] = std::max(hi[d], nodes(cellOrdinal,node,d));
-          }
-        }
+        cellBox(nodes, cellOrdinal, dim, _referenceVertices, lo, hi);
         // per velocity direction: largest |u_j| and smallest |u_j| over the element (0 if the cell straddles u_j = 0)
         vector<double> uMax(_velocityDim), uMin(_velocityDim);
         for (int j=0; j<_velocityDim; j++)
@@ -322,9 +345,10 @@ namespace
   class VelocityComponentMax : public TFunction<double>
   {
     double _c; int _spaceDim, _velocityDim, _d;
+    vector<vector<double>> _referenceVertices; // if nonempty: evaluate on the reference cell containing each cell (see cellBox)
   public:
-    VelocityComponentMax(double c, int spaceDim, int velocityDim, int d)
-    : TFunction<double>(0), _c(c), _spaceDim(spaceDim), _velocityDim(velocityDim), _d(d) {}
+    VelocityComponentMax(double c, int spaceDim, int velocityDim, int d, const vector<vector<double>> &referenceVertices = {})
+    : TFunction<double>(0), _c(c), _spaceDim(spaceDim), _velocityDim(velocityDim), _d(d), _referenceVertices(referenceVertices) {}
     void values(FieldContainer<double> &values, BasisCachePtr basisCache) override
     {
       const FieldContainer<double> &nodes = basisCache->getPhysicalCellNodes();
@@ -333,11 +357,7 @@ namespace
       vector<double> lo(dim), hi(dim);
       for (int cellOrdinal=0; cellOrdinal<numCells; cellOrdinal++)
       {
-        for (int k=0; k<dim; k++)
-        {
-          lo[k] = hi[k] = nodes(cellOrdinal,0,k);
-          for (int node=1; node<numNodes; node++) { lo[k] = std::min(lo[k], nodes(cellOrdinal,node,k)); hi[k] = std::max(hi[k], nodes(cellOrdinal,node,k)); }
-        }
+        cellBox(nodes, cellOrdinal, dim, _referenceVertices, lo, hi);
         double uSquared = 0.0, uMaxD = 0.0;
         for (int j=0; j<_velocityDim; j++)
         {
@@ -457,7 +477,8 @@ RelativisticVlasovSpaceTimeFormulation::RelativisticVlasovSpaceTimeFormulation(c
                                                                                const bool testSpaceSeparableGraphNorm,
                                                                                const double testSpaceL2ConstantModeRatio,
                                                                                const bool fullTensorTestBasis,
-                                                                               const double testSpaceOutflowFaceTheta)
+                                                                               const double testSpaceOutflowFaceTheta,
+                                                                               const vector<vector<double>> &testSpaceL2WeightReferenceVertices)
 :
 _c(c),
 _testSpaceInnerProduct(testSpaceIP),
@@ -470,6 +491,7 @@ _testSpaceSeparableGraphNorm(testSpaceSeparableGraphNorm),
 _testSpaceL2ConstantModeRatio(testSpaceL2ConstantModeRatio),
 _fullTensorTestBasis(fullTensorTestBasis),
 _testSpaceOutflowFaceTheta(testSpaceOutflowFaceTheta),
+_testSpaceL2WeightReferenceVertices(testSpaceL2WeightReferenceVertices),
 VlasovSpaceTimeFormulation(q, m, configurationSpaceFormulation,
                            spatialMeshTopology, temporalVertices,
                            velocityVertices_x,
@@ -505,6 +527,16 @@ VlasovSpaceTimeFormulation(q, m, configurationSpaceFormulation,
   }
   TEUCHOS_TEST_FOR_EXCEPTION(!testSpaceL2WeightDirectionScales.empty() && (testSpaceL2Weight <= 0.0), std::invalid_argument,
                              "testSpaceL2WeightDirectionScales requires a positive testSpaceL2Weight");
+  TEUCHOS_TEST_FOR_EXCEPTION(!testSpaceL2WeightReferenceVertices.empty() && !(testSpaceL2WeightTransportScale > 0.0) && !testSpaceSeparableGraphNorm,
+                             std::invalid_argument,
+                             "testSpaceL2WeightReferenceVertices applies to the transport-scale weight and the separable graph norm");
+  TEUCHOS_TEST_FOR_EXCEPTION(!testSpaceL2WeightReferenceVertices.empty() && (testSpaceOutflowFaceTheta > 0.0), std::invalid_argument,
+                             "testSpaceL2WeightReferenceVertices is not implemented for the outflow-face terms");
+  for (const auto &axis : testSpaceL2WeightReferenceVertices)
+  {
+    TEUCHOS_TEST_FOR_EXCEPTION(axis.size() == 1 || !std::is_sorted(axis.begin(), axis.end()), std::invalid_argument,
+                               "each direction of testSpaceL2WeightReferenceVertices must be empty or at least two increasing vertices");
+  }
   this->initialize();
 }
 
@@ -555,7 +587,7 @@ IPPtr RelativisticVlasovSpaceTimeFormulation::constructVlasovInnerProduct()
         ip->addTerm(w->di(indexOffsetTimeOneBased));
         for (int d=0; d<spaceDim; d++)
         {
-          FunctionPtr s_d = Teuchos::rcp(new VelocityComponentMax(_c, spaceDim, velocityDim, d));
+          FunctionPtr s_d = Teuchos::rcp(new VelocityComponentMax(_c, spaceDim, velocityDim, d, _testSpaceL2WeightReferenceVertices));
           ip->addTerm(s_d * w->di(indexOffsetSpaceOneBased + d));
         }
         for (int vd=0; vd<velocityDim; vd++)
@@ -593,6 +625,10 @@ IPPtr RelativisticVlasovSpaceTimeFormulation::constructVlasovInnerProduct()
                                                                      spaceDim, velocityDim, _testSpaceL2WeightAccelerationBounds,
                                                                      outflowFaces));
         if (!accelerationScales.empty()) dynamic_cast<TransportScaleL2Weight&>(*weight)._accelerationScales = accelerationScales;
+        TEUCHOS_TEST_FOR_EXCEPTION(!_testSpaceL2WeightReferenceVertices.empty() &&
+                                   int(_testSpaceL2WeightReferenceVertices.size()) != spaceDim + 1 + velocityDim, std::invalid_argument,
+                                   "testSpaceL2WeightReferenceVertices needs one (possibly empty) vertex list per phase-space direction");
+        dynamic_cast<TransportScaleL2Weight&>(*weight)._referenceVertices = _testSpaceL2WeightReferenceVertices;
         stabilization_term = Teuchos::rcp(new SqrtFunction<double>(weight)) * w;
         l2Weight = weight;
         if (outflowFaces)
@@ -786,6 +822,11 @@ Teuchos::RCP<VlasovSpaceTimeFormulation> RelativisticVlasovSpaceTimeFormulation:
   auto rootSpatialMeshTopology = MeshFactory::rootMeshTopologyCopy(spatialMeshTopology());
   
   auto nextConfigurationFormulation = configurationSpaceFormulation()->newInstance();
+  // the reference grid's time vertices belong to this slab: if it has any, the next slab's reference in t is its own base
+  // temporal mesh (before numUniformRefinements), as for the first slab; an empty time direction stays empty
+  auto referenceVerticesForNextSlab = _testSpaceL2WeightReferenceVertices;
+  if (!referenceVerticesForNextSlab.empty() && !referenceVerticesForNextSlab[this->spaceDim()].empty())
+    referenceVerticesForNextSlab[this->spaceDim()] = temporalVertices;
   auto nextSlabForm = Teuchos::rcp(new RelativisticVlasovSpaceTimeFormulation(_c, q(), m(), nextConfigurationFormulation, rootSpatialMeshTopology,
                                                                               temporalVertices, velocitySpaceVertices_x(), velocitySpaceVertices_y(), velocitySpaceVertices_z(),
                                                                               H1Order(), delta_k(), numUniformRefinements(),
@@ -799,7 +840,8 @@ Teuchos::RCP<VlasovSpaceTimeFormulation> RelativisticVlasovSpaceTimeFormulation:
                                                                               _testSpaceSeparableGraphNorm,
                                                                               _testSpaceL2ConstantModeRatio,
                                                                               _fullTensorTestBasis,
-                                                                              _testSpaceOutflowFaceTheta));
+                                                                              _testSpaceOutflowFaceTheta,
+                                                                              referenceVerticesForNextSlab));
   
   configureNextSlab(nextSlabForm);
   

@@ -39,6 +39,12 @@ protected:
   const double _testSpaceL2ConstantModeRatio; // if below 1, the L^2 term alpha ||w||^2 becomes alpha ||w - mean_K w||^2 + ratio alpha |K| mean_K w^2 on each cell (see SeparableTensorIP::setConstantModeWeight())
   const bool _fullTensorTestBasis; // if true, the test space is the full tensor-product space Q_k even when the trial basis family is serendipity
   const double _testSpaceOutflowFaceTheta; // if positive (with the separable graph norm and the transport-scale weight), the x- and t-parts of the transport-scale L^2 weight move to outflow-face terms theta s_d^2 / h_d int_{F+} w^2 (the marching-compatible norm, variant A)
+  // If nonempty: per phase-space direction (x_1..x_s, t, u_1..u_v), the vertices of a reference tensor grid.  The
+  // transport-scale weight and the separable-norm scales of a cell K are then evaluated on the reference cell containing
+  // K's center (an empty direction uses K's own extent), so the test norm does not change when cells are refined below
+  // the reference grid ("inherited" weight).  nextTimeSlab() replaces a nonempty time direction by the next slab's base
+  // temporal vertices.
+  const std::vector<std::vector<double>> _testSpaceL2WeightReferenceVertices;
   const TestSpaceInnerProduct _testSpaceInnerProduct;
 
   // per-cell acceleration scales a_u(K) (see setPerCellAccelerationScales()): max over the cell's quadrature points of
@@ -76,7 +82,8 @@ public:
                                          const bool testSpaceSeparableGraphNorm = false,
                                          const double testSpaceL2ConstantModeRatio = 1.0,
                                          const bool fullTensorTestBasis = false,
-                                         const double testSpaceOutflowFaceTheta = 0.0);
+                                         const double testSpaceOutflowFaceTheta = 0.0,
+                                         const std::vector<std::vector<double>> &testSpaceL2WeightReferenceVertices = {});
   
   //! called during initialization of Vlasov Solution objects.  Subclasses must define a distribution field variable (f) with name VlasovSpaceTimeFormulation::S_F, a trace variable (t_n) with name VlasovSpaceTimeFormulation::S_T_N_HAT.  The former is used for moment computations, conservation diagnostics, and convergence criteria for the fixed-point iteration; the latter is used for boundary condition imposition.
   VarFactoryPtr constructVlasovVarFactory() override;
