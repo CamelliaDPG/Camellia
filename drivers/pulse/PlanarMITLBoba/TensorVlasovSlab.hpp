@@ -380,6 +380,39 @@ public:
       else std::cout << "tt_slab score: no coarse solution at " << path << std::endl;
     }
     if (_scoreOnlyNext) { ex.scoreOnly = true; _scoreOnlyNext = false; }
+    // scale check (12-04 audit, section 2): m_K = max over the slab's (x, t) points of sum_d beta_d^2 / s_d^2 per velocity
+    // cell, beta = (v_x, 1, a_ux, a_uz), a_ux = q/m (E - v_z B), a_uz = q/m v_x B, s = (v_x,max (inherited), 1, A_x, A_z).
+    // The paper's results assume s_d >= |beta_d|, i.e. m_K <= 4.
+    {
+      Eigen::MatrixXd vmax2; vxMaxSquaredTerms(_axes, _problem.c, &vmax2, &_norm);
+      const double Emax = _E.cwiseAbs().maxCoeff(), Bmax = _B.cwiseAbs().maxCoeff(), qm = std::abs(_problem.qOverM);
+      const auto bounds = _problem.accelerationBoundValues();
+      const auto &vx = _axes[2].vertices, &vz = _axes[3].vertices;
+      std::vector<double> mK;
+      for (size_t i = 0; i + 1 < vx.size(); ++i)
+        for (size_t j = 0; j + 1 < vz.size(); ++j)
+        {
+          const double uxMax = std::max(std::abs(vx[i]), std::abs(vx[i + 1])), uzMax = std::max(std::abs(vz[j]), std::abs(vz[j + 1]));
+          const double uxMin = (vx[i] <= 0 && vx[i + 1] >= 0) ? 0.0 : std::min(std::abs(vx[i]), std::abs(vx[i + 1]));
+          const double uzMin = (vz[j] <= 0 && vz[j + 1] >= 0) ? 0.0 : std::min(std::abs(vz[j]), std::abs(vz[j + 1]));
+          const double vxM = uxMax * PlanarMITL::inverseGamma(uxMax, uzMin, _problem.c), vzM = uzMax * PlanarMITL::inverseGamma(uxMin, uzMax, _problem.c);
+          // max over points of (|E| + v_z |B|) and v_x |B|: bounded by the slab maxima (E and B maxima need not coincide)
+          double mx = 0;
+          for (Eigen::Index a = 0; a < _E.rows(); ++a)
+            for (Eigen::Index b = 0; b < _E.cols(); ++b)
+            {
+              const double ax = qm * (std::abs(_E(a, b)) + vzM * std::abs(_B(a, b))), az = qm * vxM * std::abs(_B(a, b));
+              mx = std::max(mx, vxM * vxM / std::max(1e-300, vmax2(Eigen::Index(i), Eigen::Index(j))) + 1.0
+                                  + std::pow(ax / bounds[0], 2) + std::pow(az / bounds[1], 2));
+            }
+          mK.push_back(mx);
+        }
+      std::vector<double> sorted = mK; std::sort(sorted.begin(), sorted.end());
+      const double over = double(std::count_if(mK.begin(), mK.end(), [](double v) { return v > 4.0; })) / double(mK.size());
+      std::cout << "explicit_S scale check: m_K = max sum beta_d^2/s_d^2 per velocity cell: max " << sorted.back() << " median "
+                << sorted[sorted.size() / 2] << ", " << 100.0 * over << "% of velocity cells above 4 (|E| <= " << Emax << ", |B| <= " << Bmax
+                << ", acceleration bounds " << bounds[0] << "," << bounds[1] << ")" << std::endl;
+    }
     // CAMELLIA_PRECOND_STUDY_AT="slab:solve" (1-based solve count within the slab): preconditioner diagnostics, then exit
     ++_solveCount;
     if (const char *ps = std::getenv("CAMELLIA_PRECOND_STUDY_AT"))

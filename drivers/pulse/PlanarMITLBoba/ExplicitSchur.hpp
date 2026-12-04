@@ -2755,6 +2755,36 @@ inline BlockVector solveExplicitSchur(const System &system, const BlockVector &r
       std::vector<Eigen::VectorXd> dCorr;
       const auto E = reportEnergy(it == 0 ? "solve" : "pass " + std::to_string(it), yVec(yS), yFull, cF, Sy, target,
                                   correctCheck ? &dCorr : nullptr, esSafety);
+      // CAMELLIA_CHECK_CALIBRATE=1 (12-04 audit 4.1): converge the corrected iterate's remaining error by Jacobi-PCG (tail
+      // < 1e-8 of the sum, up to 5000 steps) and compare: e_s(y) true = sqrt(sum_check + e_s(y + d)^2) against the check's
+      // lower bound sqrt(sum_check); e_s(y + d) true against the check's estimate (E.esEst)
+      if (correctCheck && dCorr.size() == nt && std::getenv("CAMELLIA_CHECK_CALIBRATE"))
+      {
+        const auto Sd = applyFull(dCorr);
+        std::vector<Eigen::VectorXd> r2(nt), z(nt), p(nt);
+        const auto &dinv = jacobiInv();
+        auto fd = [&](const std::vector<Eigen::VectorXd> &u, const std::vector<Eigen::VectorXd> &w) { double d = 0; for (size_t a = 0; a < nt; ++a) d += u[a].dot(w[a]); return d; };
+        for (size_t a = 0; a < nt; ++a) { r2[a] = target[a] - Sd[a]; z[a] = dinv[a].cwiseProduct(r2[a]); p[a] = z[a]; }
+        double rz = fd(r2, z), sum2 = 0; std::vector<double> terms; int k = 0;
+        for (; k < 5000 && rz > 0; ++k)
+        {
+          const auto q = applyFull(p); const double alpha = rz / fd(p, q);
+          terms.push_back(alpha * rz); sum2 += alpha * rz;
+          for (size_t a = 0; a < nt; ++a) { r2[a] -= alpha * q[a]; z[a] = dinv[a].cwiseProduct(r2[a]); }
+          const double rzn = fd(r2, z), beta = rzn / rz; rz = rzn;
+          for (size_t a = 0; a < nt; ++a) p[a] = z[a] + beta * p[a];
+          if (k >= 8) { double tail = 0; for (size_t j = terms.size() - 8; j < terms.size(); ++j) tail += terms[j]; if (tail < 1e-8 * sum2) break; }
+        }
+        // the check's sum: J(y) - J(y + d) (E.J is the corrected J; Jy from the uncorrected iterate)
+        double cy = 0, ySy = 0; for (size_t a = 0; a < nt; ++a) { cy += cF[a].dot(yFull[a]); ySy += yFull[a].dot(Sy[a]); }
+        const double Jy = J0 - 2 * cy + ySy, sumCheck = Jy - E.J;
+        const double esTrueY = std::sqrt(std::max(0.0, sumCheck + sum2)), esLowY = std::sqrt(std::max(0.0, sumCheck));
+        const double esTrueC = std::sqrt(std::max(0.0, sum2));
+        std::cout << "explicit_S check calibration: e_s(y)/sqrt(J0) lower bound " << esLowY / s0 << " converged " << esTrueY / s0
+                  << " (ratio " << (esLowY > 0 ? esTrueY / esLowY : 0.0) << "); corrected e_s(y+d)/sqrt(J0) estimate " << E.esEst / s0
+                  << " converged " << esTrueC / s0 << " (ratio " << (E.esEst > 0 ? esTrueC / E.esEst : 0.0) << "); theta eta/sqrt(J0) "
+                  << opt.theta * E.etaEst / s0 << " (" << k << " steps)" << std::endl;
+      }
       if (correctCheck && dCorr.size() == nt)
       {
         const double roundTol = std::getenv("CAMELLIA_EXPLICIT_S_PCG_ROUND") ? std::atof(std::getenv("CAMELLIA_EXPLICIT_S_PCG_ROUND")) : 1e-6;
