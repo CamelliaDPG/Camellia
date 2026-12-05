@@ -17,8 +17,8 @@ Answer to `request-cloud-sweep-fixed-weight-2026-12-04.md`.
   - At L1, the sweep's solve already costs less than point-Jacobi PCG: 906 s against 1,341 s.
   - The sweep's κ moved from 1.22 to 1.51 in one uniform level. Whether that is a one-time shift or the start of growth
     needs L2, which does not fit on this machine (see "Not done").
-- **The per-cell-weight L1 run on the current code is being rerun.** It was lost to a container restart. Until it lands,
-  the per-cell L1 column below is the 11-21 baseline (older code, same options).
+- **The per-cell-weight L1 run on the current code** (finished 12-05) reproduces the 11-21 baseline in every count and κ.
+  So the L1 comparison is like for like: sweep:8:120 takes 9 iterations (κ 1.51) inherited, against 8 (κ 1.23) per-cell.
 
 ## Setup (what was run)
 
@@ -71,18 +71,16 @@ the per-cell weight.
 
 ### L0 and L1
 
-| | L0 (inh = own) | L1 inh | L1 own (11-21 baseline) |
+| | L0 (inh = own) | L1 inh | L1 own |
 |---|---|---|---|
 | dofs (Dirichlet), cells | 37,146 (9,282), 880 | 529,488 (74,256), 14,080 | same |
 | point Jacobi | 123 (175) | 304 (1,103) | 245 (703) |
-| trace-block Jacobi | 122 (172) | 305 (1,103) | — |
+| trace-block Jacobi | 122 (172) | 305 (1,103) | 243 (694) |
 | **sweep:8:120** | **8 (1.22)** | **9 (1.51)** | **8 (1.23)** |
 | sweep:4:20 | 9 (1.50) | 16 (3.60) | 10 (1.97) |
 | element Schwarz es:4:20 | 8 (1.42) | 24 (7.12) | 20 (4.7) |
 | λmax of the sweep-smoothed operator | 24.7 | 33.6 | 20.3 |
-| production assembled GMG (fixed-point solve) | 27 (15) | 70 (76) | 64 (57)* |
-
-\* From this session's interrupted L1-own runs (current code), which reached the end of the production solve.
+| production assembled GMG (fixed-point solve) | 27 (15) | 70 (76) | 64 (57) |
 
 ### L0 refined in t only (1, 2, 4, 8 t cells per slab, inherited / per-cell)
 
@@ -109,6 +107,7 @@ compare.
 | L0, 4 t (inh) | 285 / 38 | 223 / 281 | 171 / 312 | 239 / 282 | 55:30, 2.6 GB |
 | L0, 8 t (inh) | 834 / 65 | 417 / 2,039 | 400 / 2,111 | 778 / 2,052 | 3:47:44, 7.3 GB |
 | L1 (inh) | 1,341 / 155 | 906 / 551 | 890 / 746 | 1,336 / 561 | 3:31:51, 10.1 GB |
+| L1 (own) | 1,218 / 123 | 881 / 576 | 663 / 802 | 1,250 / 603 | 3:22:46, 10.1 GB |
 
 How to read the times:
 - **Setup** includes the coarse level. On the t-refined meshes that is an exact p = 1 solve on the full mesh, which
@@ -139,8 +138,5 @@ How to read the times:
 - **L2 (uniform):** about 4.2 M dofs. At L1 the run needed 10.1 GB of the 15 GB here, so L2 is out of reach on this
   machine. On the M3 Ultra it would decide whether κ = 1.51 at L1 keeps growing.
 - **The plain graph norm with the sweep:** not possible in this code (see "Setup").
-- **Pending, being rerun on the current code after a container restart:**
-  - L1 with the per-cell weight: same-code baseline for the L1 column.
-  - 8 t cells with the per-cell weight.
-
-  This note will be updated when they finish.
+- **Pending, being rerun on the current code after a container restart:** 8 t cells with the per-cell weight. This
+  note will be updated when it finishes.
