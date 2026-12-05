@@ -87,12 +87,12 @@ the per-cell weight.
 | t cells | 1 | 2 | 4 | 8 |
 |---|---|---|---|---|
 | dofs | 37,146 | 68,132 | 130,104 | 254,048 |
-| point Jacobi | 123 (175) | 164 (283) / 160 (273) | 234 (572) / 212 (462) | 354 (1,543) / pending |
-| trace-block Jacobi | 122 (172) | 161 (278) / 158 (268) | 234 (566) / 211 (456) | 352 (1,537) / pending |
-| **sweep:8:120** | **8 (1.22)** | **8 (1.22) / 8 (1.22)** | **8 (1.22) / 8 (1.22)** | **8 (1.23)** / pending |
-| sweep:4:20 | 9 (1.50) | 11 (1.87) / 11 (1.83) | 11 (1.79) / 9 (1.56) | 13 (2.37) / pending |
-| es:4:20 | 8 (1.42) | 11 (1.84) / 11 (1.79) | 15 (2.85) / 14 (2.37) | 26 (8.19) / pending |
-| production assembled GMG | 27 (15) | 33 (23) / 33 (23) | 55 (65) / 52 (60) | 89 (174) / pending |
+| point Jacobi | 123 (175) | 164 (283) / 160 (273) | 234 (572) / 212 (462) | 354 (1,543) / 277 (834) |
+| trace-block Jacobi | 122 (172) | 161 (278) / 158 (268) | 234 (566) / 211 (456) | 352 (1,537) / 275 (820) |
+| **sweep:8:120** | **8 (1.22)** | **8 (1.22) / 8 (1.22)** | **8 (1.22) / 8 (1.22)** | **8 (1.23) / 8 (1.23)** |
+| sweep:4:20 | 9 (1.50) | 11 (1.87) / 11 (1.83) | 11 (1.79) / 9 (1.56) | 13 (2.37) / 10 (1.78) |
+| es:4:20 | 8 (1.42) | 11 (1.84) / 11 (1.79) | 15 (2.85) / 14 (2.37) | 26 (8.19) / 21 (5.04) |
+| production assembled GMG | 27 (15) | 33 (23) / 33 (23) | 55 (65) / 52 (60) | 89 (174) / 82 (156) |
 
 Our trace-block Jacobi κ grows like yours along this sequence. You had 67 at L1 and 790 at 8 t cells; we have 1,537 at 8
 t cells. Your operator is the field-and-trace Schur complement, ours the condensed DPG operator, so only the trends
@@ -106,6 +106,7 @@ compare.
 | L0, 2 t (inh) | 94 / 15 | 104 / 51 | 82 / 67 | 87 / 53 | 19:00, 1.0 GB |
 | L0, 4 t (inh) | 285 / 38 | 223 / 281 | 171 / 312 | 239 / 282 | 55:30, 2.6 GB |
 | L0, 8 t (inh) | 834 / 65 | 417 / 2,039 | 400 / 2,111 | 778 / 2,052 | 3:47:44, 7.3 GB |
+| L0, 8 t (own) | 674 / 73 | 405 / 2,209 | 319 / 2,299 | 653 / 2,106 | 3:43:30, 7.6 GB |
 | L1 (inh) | 1,341 / 155 | 906 / 551 | 890 / 746 | 1,336 / 561 | 3:31:51, 10.1 GB |
 | L1 (own) | 1,218 / 123 | 881 / 576 | 663 / 802 | 1,250 / 603 | 3:22:46, 10.1 GB |
 
@@ -123,6 +124,8 @@ How to read the times:
 1. **Under t refinement** the inherited weight changes only the 1/h_t² term, frozen at its L0 value.
    - At 2 t cells it makes no difference: inherited and per-cell runs agree within a few percent.
    - At 4 t cells the two weights separate. Jacobi κ is 572 against 462, and sweep:4:20 takes 11 iterations against 9.
+   - At 8 t cells the gap is wider. Jacobi κ is 1,543 against 834, sweep:4:20 takes 13 iterations against 10, and
+     es:4:20 takes 26 against 21.
    - The wide sweep does not notice either weight.
 2. **At L1 all directions refine.** The inherited weight raises the sweep-smoothed operator's λmax from 20.3 (per-cell)
    to 33.6. The degree-4 interval [λmax/20, λmax] then leaves a wider low end uncovered (sweep:4:20: 16 iterations). The
@@ -133,10 +136,10 @@ How to read the times:
    (degree 8 here). Expect κ to drift up slowly; whether it settles is open (see "Not done").
    - The cheaper interval (ratio 20, degree 4) loses most of its advantage at the first refinement below the base mesh.
 
-## Not done, and what is pending
+## Not done
 
 - **L2 (uniform):** about 4.2 M dofs. At L1 the run needed 10.1 GB of the 15 GB here, so L2 is out of reach on this
   machine. On the M3 Ultra it would decide whether κ = 1.51 at L1 keeps growing.
 - **The plain graph norm with the sweep:** not possible in this code (see "Setup").
-- **Pending, being rerun on the current code after a container restart:** 8 t cells with the per-cell weight. This
-  note will be updated when it finishes.
+- **Nothing is pending.** All runs above finished on the current code (commit 0180909); the last one, 8 t cells
+  with the per-cell weight, finished on 12-05.
