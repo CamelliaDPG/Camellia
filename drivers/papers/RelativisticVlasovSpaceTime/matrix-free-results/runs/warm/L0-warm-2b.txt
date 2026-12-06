@@ -1,0 +1,128 @@
+Proximal Galerkin positivity enforcement: disabled
+Running relativistic planar MITL problem.
+A_min:              2.78273 [units]
+A_a:                4.17409 [units]
+J:                  5e+08 [A/m^2]
+gap voltage:        1e+06 [V]
+E scaling :         5.10999e+07
+potential scaling : 510999
+spatial scaling :   0.01
+n scaling :         2.82396e+17
+temporal scaling :  3.33564e-11
+velocity scaling :  2.99792e+08
+c scaled:           1
+computational domain width: 1
+physical domain width: 0.01
+initial time division: 0
+v_beam:   5.84552e+07 [m/s] (0.194986 c)
+uMin:     -9.96246 (-0.995 c)
+uMax:     9.96246 (0.995 c)
+uy range: [-9.96246, 9.96246]
+ux vertices (11 elements): -9.96246 -3.77723 -1.09341 -0.198801 0 0.0994007 0.198801 0.298202 0.596404 1.49101 4.17483 9.96246
+uy vertices (10 elements): -9.96246 -3.97603 -1.29221 -0.397603 -0.0994007 0 0.0994007 0.397603 1.29221 3.97603 9.96246
+sigma:    0.0497003
+u0:       0.198801
+v0:       0.194986
+gamma0:   1.01957
+n0:       185.422
+omega_p:  2.99792e+10
+Physical mesh has 8 elements.
+*******************************************************************
+*                     Starting Time Slab 0                        *
+*******************************************************************
+numVlasovDofs = 37146; setting useGeometricMultigrid to true.
+
+
+Solving substep 1 of up to 1 (with early stop when f update is below 0.0001)
+
+*******************************************************
+***** Belos Iterative Solver:  Pseudo Block CG 
+***** Maximum Iterations: 10000
+***** Block Size: 1
+***** Residual Test: 
+*****   Test 1 : Belos::StatusTestGenResNorm<>: (2-Norm Imp Res Vec) / (2-Norm RHS ), tol = 1e-09
+*******************************************************
+Iter     0, [ 1] :    9.958864e-01
+Iter    27, [ 1] :    8.704806e-10
+Condition number estimate: 15.1352
+space-charge-limited emission: substep 1, E(0) = 1.14828 (-0.586768 E0), n_emit = 1 n0 -> 0.5 n0, dE(0)/dn = 0 per n0
+checkMatrixFreeOperator: cell 0 trial dofs 61 (f: 1 x 5 (degree 1) \widehat{t}_n: 8 x 7 (degree 2) ), test dofs 625
+checkMatrixFreeOperator: warm start from the production solution: |b - S x0| / |b| = 0.966843 (|b| = 14369.4, |S x0| = 28218.7, on the Dirichlet rows 0.0909769; |x0| = 20996)
+checkMatrixFreeOperator: 37146 dofs (9282 Dirichlet), 880 cells; PCG to relative residual 0.01 of the warm start's residual (right-hand side 28.7132 s):
+  point Jacobi:       15 iterations, kappa ~ 71.1142 (lambda in [0.0493442, 3.50907]), 4.2915 s (setup 7.51809 s)
+  trace-block Jacobi: 15 iterations, kappa ~ 69.8116 (lambda in [0.0498535, 3.48035]), 4.17468 s (setup 6.73878 s)
+  multigrid variant sweep:8:120 (lambda_max 24.6989, Chebyshev interval [0.205824, 24.6989], 1 coarse level(s)): 2 iterations, kappa ~ 1.22143 (lambda in [0.818716, 1]), 17.691 s (setup 29.0947 s)
+    setup of sweep:8:120 (s): prolongation 9.0531; coarse operator 4.75479; coarse factorization 0.964137; smoother diagonal 8.46498; lambda_max 5.84731;
+Time slab 0, memory HWM: 0.785622 GB
+Time slab 0, f min: -4715.35
+Time slab 0, f max: 9572.15
+Updating tensor-native moment diagnostics.
+Tensor-native moment diagnostics updated.
+Visualization name shortened to keep paths within Open MPI's limit:
+  relativistic-planar-MITLVlasov_relSigma0.25_J5e+08_serendipity_fullTensorTest_p2_dp2_8x1x11x10_ratio1.5_GraphL2100_transportScale1.6_a6.11_a4.15_inherited_slab0
+  -> relativistic-planar-MITLVlasov_relSigma0.25_J5e+08_serendipity_fullTensorTest_p2_dp2_8x1x11x10_ratio1.5__eb9e6aa5_slab0
+Exporting Maxwell solution.
+E(0) at final time is 1.14828 (-0.586768 E0); emitted density 0.5 n0 (space-charge-limited emission).
+SharedScratchStorage avoided 122398 device allocations.
+
+***********************  FieldContainer allocation report ***********************
+16031957 Views/FieldContainers have been allocated.
+Total bytes allocated:                168548420728 (160740 MB)
+Net bytes allocated:                  0 (0 MB)
+Net bytes allocated, high water mark: 468058176 (446.375 MB)
+
+**************************** "Device" allocation report ************************************
+** (These are allocations that really occurred on host, but would be on device for CUDA ) **
+16970379 Views/FieldContainers have been allocated.
+Total bytes allocated:                173593960892 (165552 MB)
+Net bytes allocated:                  4981866648 (4751.08 MB)
+Net bytes allocated, high water mark: 4983586580 (4752.72 MB)
+
+**************************** Total Device allocation report *****************************************
+** ( These are allocations that would be on device for CUDA, some of which were avoided on host  ) **
+** (Note that due to SharedScratchStorage, the actual numbers on CUDA may be substantially lower ) **
+16970379 Views/FieldContainers have been allocated.
+Total bytes allocated:                173593960892 (165552 MB)
+Net bytes allocated:                  4981866648 (4751.08 MB)
+Net bytes allocated, high water mark: 4983586580 (4752.72 MB)
+
+
+************************** Deep Copy Report ******************************
+** (Note: only counts calls to Kokkos::deep_copy() from FieldContainer) **
+device-to-host: 1542626 deep copies, 59021388232 bytes copied.
+host-to-device: 909938 deep copies, 35837088600 bytes copied.
+
+These are the functions that were called that do not have their own device-path values() implementation:
+SqrtFunction (5572)
+PhysicalSolutionExtrusion (5352)
+MeshSkeletonCharacteristicFunction (440)
+HeavisideFunction (440)
+(missing class name) (440)
+FinalTimeSolutionFunction (32)
+tensor Maxwell rho RHS (4)
+tensor Maxwell Jz (4)
+tensor Maxwell Jx (4)
+	Command being timed: "./PlanarMITLRelativisticSpaceTime --xElements=8 --tElements=1 --tWidth=1e-1 --gradedVelocityMesh --velocityCoreWidthFactor=2 --velocityCoreHalfWidthFactor=2 --velocityGrowthRatio=3 --dp=2 --useSerendipityBasis --numTimeSlabs=1 --ratio=1.5 --J=5e8 --minSubsteps=1 --maxSubsteps=1 --fixedPointTol=1e-4 --useGraphTestNorm --L2WeightGraph=1e2 --L2WeightGraphTransportScale=1.6 --L2WeightGraphAccelerationBounds=6.11,4.15 --separableGraphTestNorm --useFullTensorTestBasis --solutionOutputFrequency=0 --outputDir=/workspace/deps/runs/warm/out-L0-warm-2b --checkMatrixFreeOperator --matrixFreeCheckAfterSolve --noMatrixFreeCheckAssembled --matrixFreeQuadratureEnrichment=0 --noMatrixFreeTwoLevel --matrixFreeOneLevel --matrixFreeSmootherVariants=sweep:8:120 --matrixFreeWeightedCycleBreaking --p=2 --numUniformRefinements=0 --L2WeightGraphInheritFromBaseMesh --matrixFreeCoarseDirect --matrixFreeWarmStart --matrixFreeTolerance=1e-2"
+	User time (seconds): 301.40
+	System time (seconds): 8.87
+	Percent of CPU this job got: 98%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 5:16.54
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 823784
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 0
+	Minor (reclaiming a frame) page faults: 4651020
+	Voluntary context switches: 1115
+	Involuntary context switches: 1566
+	Swaps: 0
+	File system inputs: 0
+	File system outputs: 864
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0
+exit 0

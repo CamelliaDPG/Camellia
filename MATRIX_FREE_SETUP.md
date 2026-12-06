@@ -47,10 +47,10 @@ adds this file.
 - **Machine:** Ubuntu 24.04.5, x86_64, a 4-core Xeon VM with 15 GB of RAM (cgroup limit, no swap).
 - **Compilers:** GCC 13.3.0 through Open MPI 4.1.6 wrappers (`mpicc`, `mpicxx`).
 - **Build tools:** CMake 3.28.3 and Ninja 1.11.1.
-- **System packages:** `libopenmpi-dev`, `libhdf5-openmpi-dev`, BLAS/LAPACK (`libopenblas-dev` or reference),
-  `ninja-build`, `cmake`.
-- **Trilinos:** `develop` at c4e1b93 (2024-12-20, "Merge Pull Request #13688"), version string 16.1.0-dev, with no
-  patches.
+- **System packages (Ubuntu):** `libopenmpi-dev` 4.1.6, `libhdf5-openmpi-dev` 1.10.10, `libopenblas-dev` 0.3.26 (with
+  the reference `libblas-dev` and `liblapack-dev` 3.12 installed alongside), `ninja-build`, `cmake`.
+- **Trilinos:** commit c4e1b93 of github.com/trilinos/Trilinos (2024-12-20, "Merge Pull Request #13688 from
+  .../master_merge_20241220"), version string 16.1.0-dev, checked out detached and unpatched.
   - **Kokkos backend:** Serial only, no OpenMP or CUDA. Nothing in the matrix-free code is threaded.
   - **Packages:** Amesos, Amesos2, Belos, Epetra, EpetraExt (with HDF5), Ifpack, Ifpack2, Intrepid, Intrepid2, Kokkos,
     ML, Shards, Teuchos, Tpetra, Zoltan.
@@ -473,7 +473,7 @@ Since the TT side's solves are loose (1e-2), keeping the whole multigrid for a s
 iteration count rises is a reasonable policy. We have not measured it: that would need the matrix-free solver inside
 the fixed-point loop (open task 2).
 
-**Measured setup breakdown** (L1, inherited weight, sweep:8:120): see 7.2.
+**Measured setup breakdown** (L1, inherited weight, sweep:8:120): in 7.2. The prolongation is 37% of it and can be kept; the rest is field-dependent.
 
 ### 7.2 Cost at a loose, warm target
 
@@ -506,7 +506,61 @@ What L0 shows:
   is also about 4× cheaper with each method's setup counted: 12.6 s against 47 s, where Jacobi's setup is the
   diagonal.
 
-PLACEHOLDER-L1
+**L1 and the 4-t-cell mesh (measured, inherited weight)**
+
+| run | start | \|r0\|/\|b\| | point Jacobi to 1e-2 | sweep:8:120 to 1e-2 | sweep setup |
+|---|---|---|---|---|---|
+| L1, 529,488 dofs | cold | 1 | **29 its, 138 s** (+121 s diagonal) | **2 V-cycles, 282 s** | 794 s |
+| L0, 4 t cells, 130,104 dofs | warm, after substep 6 | 1.7e-6 | 38 its, 46 s (+30 s) | 2 V-cycles, 70 s | 297 s (KLU2 coarse) |
+| L1, for reference: to 1e-10, cold | cold | 1 | 304 its, 1,341 s | 9 V-cycles, 906 s | 551 s |
+
+The logs are `runs/warm/L1-inh-cold-2.txt` and `runs/warm/L0-t4-inh-warm-6sub.txt`. `runs/warm-run.sh` is
+`inherit-run.sh` with only the sweep:8:120 variant. Reproduce with:
+- `warm-run.sh L1-inh-cold-2 1 1 "--L2WeightGraphInheritFromBaseMesh --matrixFreeCoarseGMG --matrixFreeTolerance=1e-2"`;
+- `warm-run.sh L0-t4-inh-warm-6sub 0 4 "--L2WeightGraphInheritFromBaseMesh --L2WeightGraphInheritTimeElements=1 --matrixFreeCoarseDirect --matrixFreeWarmStart --matrixFreeTolerance=1e-2 --minSubsteps=6 --maxSubsteps=6 --fixedPointTol=1e-12"`;
+- for the L0 rows, the same with r = 0, 1 t element and `--matrixFreeCoarseDirect`.
+- **No warm L1 run:** a warm, converged-field L1 run needs 6 assembled L1 substeps first, more than this machine had
+  time for. The L0 pair (cold 15 against warm 20 Jacobi iterations) suggests about 35–40 Jacobi iterations at L1 warm.
+- **Contention:** the L1 run shared the machine with the 4-t-cell run, so its sweep setup (794 s) is higher than the
+  551 s measured alone at 1e-10.
+
+**Measured setup breakdown** (L1, inherited weight, sweep:8:120; s):
+
+| prolongation | coarse operator P^T S P | coarse GMG hierarchy | sweep (order, cycle breaking, cell factors) | λmax (20 Lanczos steps) | total |
+|---|---|---|---|---|---|
+| 294 (37%) | 84 | 184 | 138 | 93 | 794 |
+
+With Section 7.1's classification:
+- **Field-independent:** the prolongation (294 s), kept for the whole run.
+- **Field-dependent:**
+  - the coarse operator, the sweep and λmax (315 s);
+  - most of the coarse GMG hierarchy (184 s): its prolongations and meshes are fixed, but its Galerkin operators and
+    Schwarz blocks are not.
+- **The 4-t-cell mesh with the exact coarse solve:** prolongation 47 s, coarse operator 21 s, KLU2 factorization
+  171 s, sweep 33 s, λmax 24 s.
+- **Per substep:**
+  - Without lagging, about 500 s of the 794 s must be redone each substep at L1.
+  - With the coarse levels and λmax lagged over a slab, only the sweep factors (138 s) would be, and perhaps not even
+    those.
+
+**What this means for the TT side's loose, warm solves.**
+1. **At a 1e-2 reduction the sweep needs 2 V-cycles at L0, at 4 t cells and at L1**, cold or warm: flat. Jacobi needs
+   15 → 29 iterations from L0 to L1 (cold) and about 20 → 38 warm. That is the expected h⁻¹ growth: about 2× per
+   uniform refinement, and about 1.4× per t bisection.
+2. **But at L1 Jacobi is still cheaper per solve.** It takes 138 s against 282 s for the sweep, before setup. Per solve
+   the sweep/Jacobi ratio fell from 4× at L0 to 2× at L1. Each refinement doubles Jacobi's iterations, while the
+   V-cycle's cost per dof stays fixed.
+3. **Extrapolation (reasoned, not measured):** at L2 the solves should cost about the same, and beyond L2 the sweep
+   wins. The setup decides it.
+   - With nothing reused, the sweep's setup (about 500–800 s at L1) is several Jacobi solves.
+   - Reusing the prolongation for the run and lagging the rest over a slab of 5–10 substeps, the setup per substep
+     drops to tens of seconds at L1.
+   - At that point the sweep is competitive at L1 and clearly ahead at L2.
+4. **The κ estimates from 2-iteration PCG runs (1.08–1.18) are not meaningful**, and neither are Jacobi's at 15–38
+   iterations. Use the 1e-10 runs for κ.
+5. **For the TT path specifically:** with loose solves on meshes at most one or two refinements below the base mesh,
+   Jacobi-PCG is the right choice now. The sweep pays off only with setup reuse and on finer meshes, and it brings its
+   flat iteration count to the inherited-weight growth that Jacobi suffers (Section 4).
 
 ---
 
