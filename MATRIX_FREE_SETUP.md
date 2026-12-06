@@ -477,7 +477,36 @@ the fixed-point loop (open task 2).
 
 ### 7.2 Cost at a loose, warm target
 
-PLACEHOLDER-7.2
+**How it was measured.** Two new driver options, added for this question:
+- `--matrixFreeWarmStart` takes x0 = the production solution, solved with the fields **before** their last update,
+  exactly as a previous substep's solution. Every PCG then solves S e = r0 = b − S x0 from zero.
+- `--matrixFreeTolerance=1e-2` stops at |r| ≤ 1e-2 |r0|.
+
+**Is the warm start correct?** Yes. After 6 substeps with converged fields, \|r0\|/\|b\| = 1.5e-6. After substep 1,
+where E(0) swings from +E0 to −0.59 E0 and the emission boundary data change, \|r0\|/\|b\| = 0.97: the warm start is
+worth nothing there.
+
+**L0 (measured; 37,146 dofs, inherited = per-cell weight)**
+
+| start | \|r0\|/\|b\| | point Jacobi to 1e-2 | trace-block Jacobi | sweep:8:120 to 1e-2 | sweep setup |
+|---|---|---|---|---|---|
+| cold (zero) | 1 | 15 its, 4.3 s | 15 its, 4.5 s | 2 V-cycles, 17.3 s | 30 s |
+| warm, after substep 1 | 0.97 | 15 its, 4.2 s | 15 its, 4.2 s | 2 V-cycles, 17.5 s | 30 s |
+| warm, after substep 6 (converged fields) | 1.5e-6 | 20 its, 6.1 s | 19 its, 5.8 s | 2 V-cycles, 17.9 s | 29 s |
+| (cold, to 1e-10, for reference) | 1 | 123 its, 35 s | 122 its, 34 s | 8 V-cycles, 51 s | 23 s |
+
+The logs are in `runs/warm/` (`L0-cold-2`, `L0-warm-2b`, `L0-warm-6sub`, `L0-cold-6sub`, `L0-warm-10`).
+
+What L0 shows:
+- **Cold and warm counts:** to 1e-2, PCG needs 15–20 Jacobi iterations whether started cold or warm. Warm residuals
+  are slightly harder for Jacobi (20 against 15 at converged fields), presumably because their content is smoother. The
+  sweep needs 2 V-cycles in every case.
+- **Cost:** at L0, one sweep V-cycle (Chebyshev degree 8, so 16 sweep applications plus a coarse solve) costs about
+  30 Jacobi iterations. At the loose target Jacobi is about 4× cheaper in the solve alone (4.3 s against 17.3 s). It
+  is also about 4× cheaper with each method's setup counted: 12.6 s against 47 s, where Jacobi's setup is the
+  diagonal.
+
+PLACEHOLDER-L1
 
 ---
 
