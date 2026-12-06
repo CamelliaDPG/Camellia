@@ -1,0 +1,8 @@
+== L0 p=2 ms3-n0: 37146 dofs (9282 Dirichlet), 880 cells | max RSS 0.957916 GB | wall 13:18.36
+  upwind order: 370 cycle breaks, 370 lagged faces, 0.00478111 of the coupling weight lagged (weighted cycle breaking)
+  cell-average beta_k ranges: [-0.987013, 0.988207] [1, 1] [-2.66283, 6.088] [-4.12068, 4.12566]
+  transport sweep P = R^{-1} W^{-1} R^{-T}: 61 iterations, kappa ~ 95.4374, 22.1632 s (setup 9.22426 s)
+  top eigenvector of P S (Rayleigh quotient 45.342575): |x|^2 by dof class: field 8.3856e-16 t-face 0.00101781 ux-face 0.998611 uy-face 0.000302382 x-face 6.87539e-05
+  point Jacobi:       122 iterations, kappa ~ 183.095, 44.4758 s (setup 7.9514 s)
+  trace-block Jacobi: 119 iterations, kappa ~ 180.753, 39.6492 s (setup 7.53491 s)
+done

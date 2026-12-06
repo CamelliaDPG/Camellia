@@ -1,0 +1,4 @@
+r=1 MF --matrixFreeElementSchwarzSmoother: 17216 dofs (4928 Dirichlet), 128 cells | 11 iterations, kappa ~ 1.87385 (lambda in [0.533015, 0.998788]), 20.5117 s (setup 34.3525 s: prolongation 2.64601 coarse operator 2.32141 coarse GMG hierarchy 1.57723 smoother diagonal 24.8892 lambda_max 2.91446) | max RSS 0.376308 GB | wall 1:29.91
+r=1 MF --matrixFreeDiagonalSmoother: 17216 dofs (4928 Dirichlet), 128 cells | 24 iterations, kappa ~ 6.38036 (lambda in [0.156594, 0.999124]), 40.8898 s (setup 21.3985 s: prolongation 2.38288 coarse operator 2.30056 coarse GMG hierarchy 1.6084 smoother diagonal 12.2457 lambda_max 2.85707) | max RSS 0.172944 GB | wall 1:36.98
+r=1 production GMG: numVlasovDofs = 17216 | 71, iterations | BF::localStiffnessMatrixAndRHS 87.24 (66) ;Belos: PseudoBlockCGSolMgr total solve time 3.626 (1) ;Solution::populateStiffnessAndLoad 89.43 (3) ; | max RSS 0.90474 GB | wall 8:31.84
+done

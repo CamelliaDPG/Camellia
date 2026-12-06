@@ -1,0 +1,97 @@
+Proximal Galerkin positivity enforcement: disabled
+Running relativistic planar MITL problem.
+A_min:              2.78273 [units]
+A_a:                2.97752 [units]
+J:                  1e+10 [A/m^2]
+gap voltage:        1e+06 [V]
+E scaling :         5.10999e+07
+potential scaling : 510999
+spatial scaling :   0.01
+n scaling :         2.82396e+17
+temporal scaling :  3.33564e-11
+velocity scaling :  2.99792e+08
+c scaled:           1
+computational domain width: 1
+physical domain width: 0.01
+initial time division: 0
+v_beam:   5.84552e+07 [m/s] (0.194986 c)
+uMin:     -9.96246 (-0.995 c)
+uMax:     9.96246 (0.995 c)
+uy range: [-9.96246, 9.96246]
+ux vertices (8 elements): -9.96246 -7.47185 -4.98123 -2.49062 0 2.49062 4.98123 7.47185 9.96246
+uy vertices (8 elements): -9.96246 -7.47185 -4.98123 -2.49062 0 2.49062 4.98123 7.47185 9.96246
+sigma:    0.0497003
+u0:       0.198801
+v0:       0.194986
+gamma0:   1.01957
+n0:       3708.44
+omega_p:  2.99792e+10
+Physical mesh has 16 elements.
+*******************************************************************
+*                     Starting Time Slab 0                        *
+*******************************************************************
+numVlasovDofs = 40064; setting useGeometricMultigrid to true.
+
+
+Solving substep 1 of up to 1 (with early stop when f update is below 1e-08)
+
+*******************************************************
+***** Belos Iterative Solver:  Pseudo Block CG 
+***** Maximum Iterations: 10000
+***** Block Size: 1
+***** Residual Test: 
+*****   Test 1 : Belos::StatusTestGenResNorm<>: (2-Norm Imp Res Vec) / (2-Norm RHS ), tol = 1e-09
+*******************************************************
+Iter     0, [ 1] :    6.866729e-01
+Iter    46, [ 1] :    9.675791e-10
+Condition number estimate: 46.834
+space-charge-limited emission: substep 1, E(0) = 0.984764 (-0.503213 E0), n_emit = 1 n0 -> 0.5 n0, dE(0)/dn = 0 per n0
+Time slab 0, memory HWM: 0.795151 GB
+Time slab 0, f min: -12.7228
+Time slab 0, f max: 16.7178
+Updating tensor-native moment diagnostics.
+Tensor-native moment diagnostics updated.
+Visualization name shortened to keep paths within Open MPI's limit:
+  relativistic-planar-MITLVlasov_relSigma0.25_J1e+10_serendipity_fullTensorTest_p2_dp2_8x2x8x8_ratio1.07_GraphL2100_transportScale1.6_a1.8_a0.65_slab0
+  -> relativistic-planar-MITLVlasov_relSigma0.25_J1e+10_serendipity_fullTensorTest_p2_dp2_8x2x8x8_ratio1.07_GraphL2100_tr_76f8ae89_slab0
+Exporting Maxwell solution.
+E(0) at final time is 0.984764 (-0.503213 E0); emitted density 0.5 n0 (space-charge-limited emission).
+SharedScratchStorage avoided 84049 device allocations.
+
+***********************  FieldContainer allocation report ***********************
+9216650 Views/FieldContainers have been allocated.
+Total bytes allocated:                188475790320 (179745 MB)
+Net bytes allocated:                  0 (0 MB)
+Net bytes allocated, high water mark: 468144464 (446.457 MB)
+
+**************************** "Device" allocation report ************************************
+** (These are allocations that really occurred on host, but would be on device for CUDA ) **
+9866527 Views/FieldContainers have been allocated.
+Total bytes allocated:                192942822540 (184005 MB)
+Net bytes allocated:                  4406168440 (4202.05 MB)
+Net bytes allocated, high water mark: 4408119212 (4203.91 MB)
+
+**************************** Total Device allocation report *****************************************
+** ( These are allocations that would be on device for CUDA, some of which were avoided on host  ) **
+** (Note that due to SharedScratchStorage, the actual numbers on CUDA may be substantially lower ) **
+9866527 Views/FieldContainers have been allocated.
+Total bytes allocated:                192942822540 (184005 MB)
+Net bytes allocated:                  4406168440 (4202.05 MB)
+Net bytes allocated, high water mark: 4408119212 (4203.91 MB)
+
+
+************************** Deep Copy Report ******************************
+** (Note: only counts calls to Kokkos::deep_copy() from FieldContainer) **
+device-to-host: 1061510 deep copies, 66693074704 bytes copied.
+host-to-device: 722964 deep copies, 41394751896 bytes copied.
+
+These are the functions that were called that do not have their own device-path values() implementation:
+SqrtFunction (3281)
+PhysicalSolutionExtrusion (3153)
+MeshSkeletonCharacteristicFunction (256)
+HeavisideFunction (256)
+(missing class name) (256)
+FinalTimeSolutionFunction (64)
+tensor Maxwell rho RHS (4)
+tensor Maxwell Jz (4)
+tensor Maxwell Jx (4)

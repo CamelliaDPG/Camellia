@@ -1,0 +1,66 @@
+Proximal Galerkin positivity enforcement: disabled
+Running relativistic planar MITL problem.
+A_min:              2.78273 [units]
+A_a:                2.97752 [units]
+J:                  1e+10 [A/m^2]
+gap voltage:        1e+06 [V]
+E scaling :         5.10999e+07
+potential scaling : 510999
+spatial scaling :   0.01
+n scaling :         2.82396e+17
+temporal scaling :  3.33564e-11
+velocity scaling :  2.99792e+08
+c scaled:           1
+computational domain width: 1
+physical domain width: 0.01
+initial time division: 0
+v_beam:   5.84552e+07 [m/s] (0.194986 c)
+uMin:     -9.96246 (-0.995 c)
+uMax:     9.96246 (0.995 c)
+uy range: [-9.96246, 9.96246]
+ux vertices (8 elements): -9.96246 -7.47185 -4.98123 -2.49062 0 2.49062 4.98123 7.47185 9.96246
+uy vertices (8 elements): -9.96246 -7.47185 -4.98123 -2.49062 0 2.49062 4.98123 7.47185 9.96246
+sigma:    0.0497003
+u0:       0.198801
+v0:       0.194986
+gamma0:   1.01957
+n0:       3708.44
+omega_p:  2.99792e+10
+Physical mesh has 8 elements.
+*******************************************************************
+*                     Starting Time Slab 0                        *
+*******************************************************************
+numVlasovDofs = 21824; setting useGeometricMultigrid to true.
+checkMatrixFreeOperator: 21824 dofs (5824 Dirichlet), 512 cells; PCG to relative residual 1e-10 (right-hand side 15.0014 s):
+  point Jacobi:       188 iterations, kappa ~ 663.256 (lambda in [0.00391051, 2.59367]), 32.666 s (setup 4.43749 s)
+  trace-block Jacobi: 183 iterations, kappa ~ 652.626 (lambda in [0.00392995, 2.56479]), 31.1285 s (setup 4.02946 s)
+Kokkos allocation "Camellia Shared Scratch storage (DynRankView)" is being deallocated after Kokkos::finalize was called
+
+Backtrace:
+[0x7f82501a8009] Kokkos::Impl::save_stacktrace()
+[0x7f825017ddc0] Kokkos::Impl::host_abort(char const*)
+[0x7f82501a7d7a] Kokkos::Impl::SharedAllocationRecord<void, void>::decrement(Kokkos::Impl::SharedAllocationRecord<void, void>*)
+[0x56388c877ab5] 
+[0x56388c87a824] 
+[0x7f824d847a76] 
+[0x7f824d847bbe] 
+[0x7f824d82a1d1] 
+[0x7f824d82a28b] __libc_start_main
+[0x56388c80e505] 
+[vm:00370] *** Process received signal ***
+[vm:00370] Signal: Aborted (6)
+[vm:00370] Signal code:  (-6)
+[vm:00370] [ 0] /lib/x86_64-linux-gnu/libc.so.6(+0x45330)[0x7f824d845330]
+[vm:00370] [ 1] /lib/x86_64-linux-gnu/libc.so.6(pthread_kill+0x11c)[0x7f824d89ebec]
+[vm:00370] [ 2] /lib/x86_64-linux-gnu/libc.so.6(gsignal+0x1e)[0x7f824d84527e]
+[vm:00370] [ 3] /lib/x86_64-linux-gnu/libc.so.6(abort+0xdf)[0x7f824d8288ff]
+[vm:00370] [ 4] /workspace/deps/trilinos/lib/libkokkoscore.so.4.5(_ZN6Kokkos4Impl10host_abortEPKc+0x4d)[0x7f825017ddcd]
+[vm:00370] [ 5] /workspace/deps/trilinos/lib/libkokkoscore.so.4.5(_ZN6Kokkos4Impl22SharedAllocationRecordIvvE9decrementEPS2_+0x15a)[0x7f82501a7d7a]
+[vm:00370] [ 6] ./PlanarMITLRelativisticSpaceTime(+0x2a5ab5)[0x56388c877ab5]
+[vm:00370] [ 7] ./PlanarMITLRelativisticSpaceTime(+0x2a8824)[0x56388c87a824]
+[vm:00370] [ 8] /lib/x86_64-linux-gnu/libc.so.6(+0x47a76)[0x7f824d847a76]
+[vm:00370] [ 9] /lib/x86_64-linux-gnu/libc.so.6(+0x47bbe)[0x7f824d847bbe]
+[vm:00370] [10] /lib/x86_64-linux-gnu/libc.so.6(+0x2a1d1)[0x7f824d82a1d1]
+[vm:00370] [11] /lib/x86_64-linux-gnu/libc.so.6(__libc_start_main+0x8b)[0x7f824d82a28b]
+[vm:00370] [12] ./PlanarMITLRelativisticSpaceTime(+0x23c505)[0x56388c80e505]
+[vm:00370] *** End of error message ***

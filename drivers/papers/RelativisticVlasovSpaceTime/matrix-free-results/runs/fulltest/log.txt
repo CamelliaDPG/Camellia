@@ -1,0 +1,151 @@
+Proximal Galerkin positivity enforcement: disabled
+Running relativistic planar MITL problem.
+A_min:              2.78273 [units]
+A_a:                2.97752 [units]
+J:                  1e+10 [A/m^2]
+gap voltage:        1e+06 [V]
+E scaling :         5.10999e+07
+potential scaling : 510999
+spatial scaling :   0.01
+n scaling :         2.82396e+17
+temporal scaling :  3.33564e-11
+velocity scaling :  2.99792e+08
+c scaled:           1
+computational domain width: 1
+physical domain width: 0.01
+initial time division: 0
+v_beam:   5.84552e+07 [m/s] (0.194986 c)
+uMin:     -9.96246 (-0.995 c)
+uMax:     9.96246 (0.995 c)
+uy range: [-9.96246, 9.96246]
+ux vertices (4 elements): -9.96246 -4.98123 0 4.98123 9.96246
+uy vertices (4 elements): -9.96246 -4.98123 0 4.98123 9.96246
+sigma:    0.0497003
+u0:       0.198801
+v0:       0.194986
+gamma0:   1.01957
+n0:       3708.44
+omega_p:  2.99792e+10
+Physical mesh has 4 elements.
+*******************************************************************
+*                     Starting Time Slab 0                        *
+*******************************************************************
+numVlasovDofs = 2896; setting useGeometricMultigrid to false.
+
+
+Solving substep 1 of up to 3 (with early stop when f update is below 1e-08)
+space-charge-limited emission: substep 1, E(0) = -1.95695 (1 E0), n_emit = 1 n0 -> 2 n0, dE(0)/dn = 0 per n0
+
+
+Solving substep 2 of up to 3 (with early stop when f update is below 1e-08)
+space-charge-limited emission: substep 2, E(0) = -1.95695 (1 E0), n_emit = 2 n0 -> 4 n0, dE(0)/dn = 1.56724e-08 per n0
+Substep 2, relative L^2 norm of difference in f: 0.5
+
+
+Solving substep 3 of up to 3 (with early stop when f update is below 1e-08)
+space-charge-limited emission: substep 3, E(0) = -1.95695 (1 E0), n_emit = 4 n0 -> 8 n0, dE(0)/dn = 1.56724e-08 per n0
+Substep 3, relative L^2 norm of difference in f: 0.5
+Time slab 0, memory HWM: 0.562248 GB
+Time slab 0, f min: -1.42206e-08
+Time slab 0, f max: 1.96885e-08
+Updating tensor-native moment diagnostics.
+Tensor-native moment diagnostics updated.
+Visualization name shortened to keep paths within Open MPI's limit:
+  relativistic-planar-MITLVlasov_relSigma0.25_J1e+10_serendipity_fullTensorTest_p2_dp2_4x1x4x4_ratio1.07_GraphL2100_transportScale1.6_a1.8_a0.65_slab0
+  -> relativistic-planar-MITLVlasov_relSigma0.25_J1e+10_serendipity_fullTensorTest_p2_dp2_4x1x4x4_ratio1.07_GraphL2100_t_9217858c_slab0
+Exporting Maxwell solution.
+E(0) at final time is -1.95695 (1 E0); emitted density 8 n0 (space-charge-limited emission).
+===============================================================================================
+
+                             TimeMonitor results over 1 processor
+
+Timer Name                                                          Global time (num calls)    
+-----------------------------------------------------------------------------------------------
+BF::factoredCholeskySolve                                           0.003111 (16)              
+BF::localStiffnessMatrixAndRHS                                      5.601 (10)                 
+BasisSumFunction values()                                           0.003103 (448)             
+ConstantScalarFunction values()                                     0.002063 (708)             
+Function::values() - host path                                      0.2394 (548)               
+GDAMinimumRule::distributeCellGlobalDofs                            9.276e-06 (5)              
+GDAMinimumRule::distributeGlobalDofOwnership                        3.186e-05 (5)              
+GDAMinimumRule::distributeSubcellDofIndices                         1.77e-05 (10)              
+GDAMinimumRule::getBasisMap                                         0.004024 (172)             
+GDAMinimumRule::getBasisMap - trace variable variant                0.7199 (1200)              
+-----------------------------------------------------------------------------------------------
+GDAMinimumRule::getCellConstraints                                  0.004509 (4068)            
+GDAMinimumRule::getDofMapper                                        0.7646 (3480)              
+GDAMinimumRule::getFittableGlobalDofIndices                         0.02343 (2376)             
+GDAMinimumRule::getGlobalDofIndices                                 0.002772 (4644)            
+GDAMinimumRule::getOwnedGlobalDofIndices                            0.0009208 (717)            
+GDAMinimumRule::interpretGlobalCoefficients(Tpetra)                 0.006737 (208)             
+GDAMinimumRule::interpretLocalBasisCoefficients                     0.4032 (1992)              
+GDAMinimumRule::interpretLocalData                                  0.06318 (416)              
+GDAMinimumRule::rebuildLookups()                                    0.003517 (5)               
+LinearTerm integrate one term                                       5.884 (564)                
+-----------------------------------------------------------------------------------------------
+LinearTerm integrate two terms                                      6.729 (3652)               
+LinearTerm integrate two terms, one evaluated at var=fxn            0.09746 (496)              
+LinearTerm::evaluate() - map argument                               0.003172 (1014)            
+MonomialFunction values()                                           0.008574 (258)             
+ProductFunction values()                                            0.5438 (1692)              
+Projector<Scalar>::projectFunctionOntoBasis                         0.4401 (496)               
+Projector<Scalar>::projectFunctionOntoBasis - default IP            0.08825 (48)               
+Projector<Scalar>::projectFunctionOntoBasisInterpolating            0.4705 (448)               
+QuotientFunction values()                                           0.03571 (266)              
+SideParityFunction values()                                         0.009731 (1024)            
+-----------------------------------------------------------------------------------------------
+SimpleSolutionFunction values()                                     0.9408 (1690)              
+SimpleSolutionFunction values() - host path                         0.3784 (188)               
+Solution::importSolution                                            0.01213 (7)                
+Solution::imposeBCs                                                 1.199 (7)                  
+Solution::populateStiffnessAndLoad                                  7.042 (7)                  
+Solution::solutionValues                                            0.9309 (1690)              
+Solution::solutionValues - flux or trace coefficients               0.01309 (1064)             
+Solution::solutionValues - host path                                0.2169 (352)               
+Solution::solutionValues - look up field coefficients from cache    0.0005226 (356)            
+Solution::solutionValues - set up new coefficients cache            0.007014 (270)             
+-----------------------------------------------------------------------------------------------
+Solution::solveWithPrepopulatedStiffnessAndLoad                     0.07369 (7)                
+SumFunction values()                                                0.1741 (126)               
+TFunction<Scalar> values(Data,BasisCachePtr)                        0.1977 (550)               
+UnitNormalFunction values()                                         0.0002569 (104)            
+===============================================================================================
+SharedScratchStorage avoided 7413 device allocations.
+
+***********************  FieldContainer allocation report ***********************
+764607 Views/FieldContainers have been allocated.
+Total bytes allocated:                17073330488 (16282.4 MB)
+Net bytes allocated:                  0 (0 MB)
+Net bytes allocated, high water mark: 459939136 (438.632 MB)
+
+**************************** "Device" allocation report ************************************
+** (These are allocations that really occurred on host, but would be on device for CUDA ) **
+824531 Views/FieldContainers have been allocated.
+Total bytes allocated:                17420488940 (16613.5 MB)
+Net bytes allocated:                  339736120 (323.998 MB)
+Net bytes allocated, high water mark: 546896424 (521.561 MB)
+
+**************************** Total Device allocation report *****************************************
+** ( These are allocations that would be on device for CUDA, some of which were avoided on host  ) **
+** (Note that due to SharedScratchStorage, the actual numbers on CUDA may be substantially lower ) **
+824531 Views/FieldContainers have been allocated.
+Total bytes allocated:                17420488940 (16613.5 MB)
+Net bytes allocated:                  339736120 (323.998 MB)
+Net bytes allocated, high water mark: 546896424 (521.561 MB)
+
+
+************************** Deep Copy Report ******************************
+** (Note: only counts calls to Kokkos::deep_copy() from FieldContainer) **
+device-to-host: 98568 deep copies, 4656506200 bytes copied.
+host-to-device: 61352 deep copies, 2653892424 bytes copied.
+
+These are the functions that were called that do not have their own device-path values() implementation:
+SqrtFunction (258)
+PhysicalSolutionExtrusion (210)
+MeshSkeletonCharacteristicFunction (96)
+HeavisideFunction (96)
+(missing class name) (96)
+FinalTimeSolutionFunction (16)
+tensor Maxwell rho RHS (8)
+tensor Maxwell Jz (8)
+tensor Maxwell Jx (8)

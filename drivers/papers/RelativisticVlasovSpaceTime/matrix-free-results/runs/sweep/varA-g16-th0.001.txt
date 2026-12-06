@@ -1,0 +1,82 @@
+Proximal Galerkin positivity enforcement: disabled
+Running relativistic planar MITL problem.
+A_min:              2.78273 [units]
+A_a:                2.97752 [units]
+J:                  1e+10 [A/m^2]
+gap voltage:        1e+06 [V]
+E scaling :         5.10999e+07
+potential scaling : 510999
+spatial scaling :   0.01
+n scaling :         2.82396e+17
+temporal scaling :  3.33564e-11
+velocity scaling :  2.99792e+08
+c scaled:           1
+computational domain width: 1
+physical domain width: 0.01
+initial time division: 0
+v_beam:   5.84552e+07 [m/s] (0.194986 c)
+uMin:     -9.96246 (-0.995 c)
+uMax:     9.96246 (0.995 c)
+uy range: [-9.96246, 9.96246]
+ux vertices (4 elements): -9.96246 -4.98123 0 4.98123 9.96246
+uy vertices (4 elements): -9.96246 -4.98123 0 4.98123 9.96246
+sigma:    0.0497003
+u0:       0.198801
+v0:       0.194986
+gamma0:   1.01957
+n0:       3708.44
+omega_p:  2.99792e+10
+Physical mesh has 32 elements.
+*******************************************************************
+*                     Starting Time Slab 0                        *
+*******************************************************************
+numVlasovDofs = 20704; setting useGeometricMultigrid to true.
+  upwind order: 0 cycle breaks, 0 lagged faces, 0 of the coupling weight lagged (count cycle breaking)
+  strongly connected components of the face graph: 512; sizes (size x count): 1x512
+checkMatrixFreeOperator: element Schwarz, one level (setup 4.4e-08 s; upwind order 0.383128 s, 0 cycle breaks lagging 0 faces):
+  cell-average beta_k ranges: [-0.924719, 0.924719] [1, 1] [-0, -0] [-0, -0]
+  characteristic faces (|beta . n| <= 1e-08 max |beta|): 8960 flux dofs; 0 cycle breaks lagging 0 faces without them
+  mixed-sign faces (tolerance 0.01): 0 merged; largest block 1 cells
+  transport sweep P = R^{-1} W^{-1} R^{-T}: 52 iterations, kappa ~ 32.8087 (lambda in [1.00003, 32.8098]), 9.52027 s (setup 4.8647 s)
+  sweep without characteristic faces + their face blocks, additive: 70 iterations, kappa ~ 54.3756 (lambda in [0.365284, 19.8625]), 12.876 s (setup 4.70436 s)
+  sweep without characteristic faces + their face blocks, symmetric multiplicative: 59 iterations, kappa ~ 36.5001 (lambda in [0.515526, 18.8167]), 30.9416 s (setup 4.47348 s)
+  block sweep over the strongly connected components (no lagging): 52 iterations, kappa ~ 32.8087 (lambda in [1.00003, 32.8098]), 9.06381 s (setup 4.80829 s)
+  block sweep, cells merged across mixed-sign faces: 52 iterations, kappa ~ 32.8087 (lambda in [1.00003, 32.8098]), 9.56484 s (setup 4.6812 s)
+checkMatrixFreeOperator: 20704 dofs (5600 Dirichlet), 512 cells; PCG to relative residual 1e-10 (right-hand side 12.9906 s):
+  point Jacobi:       589 iterations, kappa ~ 4735.59 (lambda in [0.000713767, 3.3801]), 104.304 s (setup 4.66733 s)
+  trace-block Jacobi: 580 iterations, kappa ~ 4742.9 (lambda in [0.000713957, 3.38623]), 103.044 s (setup 4.45669 s)
+SharedScratchStorage avoided 28016 device allocations.
+
+***********************  FieldContainer allocation report ***********************
+11482983 Views/FieldContainers have been allocated.
+Total bytes allocated:                6526522848 (6224.18 MB)
+Net bytes allocated:                  0 (0 MB)
+Net bytes allocated, high water mark: 975792 (0.930588 MB)
+
+**************************** "Device" allocation report ************************************
+** (These are allocations that really occurred on host, but would be on device for CUDA ) **
+11709000 Views/FieldContainers have been allocated.
+Total bytes allocated:                7274303660 (6937.32 MB)
+Net bytes allocated:                  740881192 (706.559 MB)
+Net bytes allocated, high water mark: 741198220 (706.862 MB)
+
+**************************** Total Device allocation report *****************************************
+** ( These are allocations that would be on device for CUDA, some of which were avoided on host  ) **
+** (Note that due to SharedScratchStorage, the actual numbers on CUDA may be substantially lower ) **
+11709000 Views/FieldContainers have been allocated.
+Total bytes allocated:                7274303660 (6937.32 MB)
+Net bytes allocated:                  740881192 (706.559 MB)
+Net bytes allocated, high water mark: 741198220 (706.862 MB)
+
+
+************************** Deep Copy Report ******************************
+** (Note: only counts calls to Kokkos::deep_copy() from FieldContainer) **
+device-to-host: 361581 deep copies, 1026221232 bytes copied.
+host-to-device: 165685 deep copies, 160783288 bytes copied.
+
+These are the functions that were called that do not have their own device-path values() implementation:
+SqrtFunction (1568)
+PhysicalSolutionExtrusion (1536)
+MeshSkeletonCharacteristicFunction (64)
+HeavisideFunction (64)
+(missing class name) (64)

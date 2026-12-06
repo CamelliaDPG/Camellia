@@ -1,0 +1,10 @@
+== L1 p=2 percell: 529488 dofs (74256 Dirichlet), 14080 cells | max RSS 10.0872 GB | wall 3:41:52
+  point Jacobi:       266 iterations, kappa ~ 913.784, 1345.25 s (setup 124.271 s)
+  trace-block Jacobi: 263 iterations, kappa ~ 898.672, 1331.66 s (setup 127.21 s)
+checkMatrixFreeOperator: per-cell acceleration scales (floor fraction 0.1, 14080 cells): a_0 in [0.558132, 6.18191] a_1 in [0.065, 4.16133]
+  point Jacobi:       266 iterations, kappa ~ 913.784 (lambda in [0.00381209, 3.48343]), 1345.25 s (setup 124.271 s)
+  trace-block Jacobi: 263 iterations, kappa ~ 898.672 (lambda in [0.00382466, 3.43711]), 1331.66 s (setup 127.21 s)
+  multigrid variant sweep:4:20 (lambda_max 37.2397, Chebyshev interval [1.86199, 37.2397], 2 coarse level(s)): 14 iterations, kappa ~ 2.62726 (lambda in [0.380624, 1]), 934.606 s (setup 807.575 s)
+  multigrid variant sweep:8:120 (lambda_max 37.2381, Chebyshev interval [0.310317, 37.2381], 2 coarse level(s)): 8 iterations, kappa ~ 1.21873 (lambda in [0.820524, 1]), 905.498 s (setup 562.826 s)
+  multigrid variant es:4:20 (lambda_max 4.49158, Chebyshev interval [0.224579, 4.49158], 2 coarse level(s)): 22 iterations, kappa ~ 6.58507 (lambda in [0.151859, 1]), 1347.69 s (setup 601.967 s)
+done

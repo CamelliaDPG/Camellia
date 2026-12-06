@@ -1,0 +1,73 @@
+Proximal Galerkin positivity enforcement: disabled
+Running relativistic planar MITL problem.
+A_min:              2.78273 [units]
+A_a:                4.17409 [units]
+J:                  5e+08 [A/m^2]
+gap voltage:        1e+06 [V]
+E scaling :         5.10999e+07
+potential scaling : 510999
+spatial scaling :   0.01
+n scaling :         2.82396e+17
+temporal scaling :  3.33564e-11
+velocity scaling :  2.99792e+08
+c scaled:           1
+computational domain width: 1
+physical domain width: 0.01
+initial time division: 0
+v_beam:   5.84552e+07 [m/s] (0.194986 c)
+uMin:     -9.96246 (-0.995 c)
+uMax:     9.96246 (0.995 c)
+uy range: [-9.96246, 9.96246]
+ux vertices (11 elements): -9.96246 -3.77723 -1.09341 -0.198801 0 0.0994007 0.198801 0.298202 0.596404 1.49101 4.17483 9.96246
+uy vertices (10 elements): -9.96246 -3.97603 -1.29221 -0.397603 -0.0994007 0 0.0994007 0.397603 1.29221 3.97603 9.96246
+sigma:    0.0497003
+u0:       0.198801
+v0:       0.194986
+gamma0:   1.01957
+n0:       185.422
+omega_p:  2.99792e+10
+Physical mesh has 32 elements.
+*******************************************************************
+*                     Starting Time Slab 0                        *
+*******************************************************************
+numVlasovDofs = 529488; setting useGeometricMultigrid to true.
+
+
+Solving substep 1 of up to 1 (with early stop when f update is below 0.0001)
+Note: using tensor-product polynomial orders in GMGOperator.  This is supported so long as no anisotropic refinements are done in the polynomial order.  A small upgrade to GMGOperator's lookup tables would be required to support anisotropic p-refinements.
+
+*******************************************************
+***** Belos Iterative Solver:  Pseudo Block CG 
+***** Maximum Iterations: 10000
+***** Block Size: 1
+***** Residual Test: 
+*****   Test 1 : Belos::StatusTestGenResNorm<>: (2-Norm Imp Res Vec) / (2-Norm RHS ), tol = 1e-09
+*******************************************************
+Iter     0, [ 1] :    9.988982e-01
+Iter    70, [ 1] :    9.867362e-10
+Condition number estimate: 76.037
+Command terminated by signal 9
+	Command being timed: "./PlanarMITLRelativisticSpaceTime --xElements=8 --tElements=1 --tWidth=1e-1 --gradedVelocityMesh --velocityCoreWidthFactor=2 --velocityCoreHalfWidthFactor=2 --velocityGrowthRatio=3 --dp=2 --useSerendipityBasis --numTimeSlabs=1 --ratio=1.5 --J=5e8 --minSubsteps=1 --maxSubsteps=1 --fixedPointTol=1e-4 --useGraphTestNorm --L2WeightGraph=1e2 --L2WeightGraphTransportScale=1.6 --L2WeightGraphAccelerationBounds=6.11,4.15 --separableGraphTestNorm --useFullTensorTestBasis --solutionOutputFrequency=0 --outputDir=/workspace/deps/runs/inherit/out-L1-inh --checkMatrixFreeOperator --matrixFreeCheckAfterSolve --noMatrixFreeCheckAssembled --matrixFreeQuadratureEnrichment=0 --noMatrixFreeTwoLevel --matrixFreeOneLevel --matrixFreeSmootherVariants=sweep:4:20,sweep:8:120,es:4:20 --matrixFreeWeightedCycleBreaking --p=2 --numUniformRefinements=1 --L2WeightGraphInheritFromBaseMesh --matrixFreeCoarseGMG"
+	User time (seconds): 6750.75
+	System time (seconds): 133.50
+	Percent of CPU this job got: 97%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 1:57:25
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 8224956
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 6296
+	Minor (reclaiming a frame) page faults: 78194251
+	Voluntary context switches: 7239
+	Involuntary context switches: 34968
+	Swaps: 0
+	File system inputs: 1296056
+	File system outputs: 88
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0
+exit 137

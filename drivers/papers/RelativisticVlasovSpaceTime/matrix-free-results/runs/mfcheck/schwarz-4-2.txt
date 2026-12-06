@@ -1,0 +1,70 @@
+Proximal Galerkin positivity enforcement: disabled
+Running relativistic planar MITL problem.
+A_min:              2.78273 [units]
+A_a:                2.97752 [units]
+J:                  1e+10 [A/m^2]
+gap voltage:        1e+06 [V]
+E scaling :         5.10999e+07
+potential scaling : 510999
+spatial scaling :   0.01
+n scaling :         2.82396e+17
+temporal scaling :  3.33564e-11
+velocity scaling :  2.99792e+08
+c scaled:           1
+computational domain width: 1
+physical domain width: 0.01
+initial time division: 0
+v_beam:   5.84552e+07 [m/s] (0.194986 c)
+uMin:     -9.96246 (-0.995 c)
+uMax:     9.96246 (0.995 c)
+uy range: [-9.96246, 9.96246]
+ux vertices (4 elements): -9.96246 -4.98123 0 4.98123 9.96246
+uy vertices (4 elements): -9.96246 -4.98123 0 4.98123 9.96246
+sigma:    0.0497003
+u0:       0.198801
+v0:       0.194986
+gamma0:   1.01957
+n0:       3708.44
+omega_p:  2.99792e+10
+Physical mesh has 4 elements.
+*******************************************************************
+*                     Starting Time Slab 0                        *
+*******************************************************************
+numVlasovDofs = 2896; setting useGeometricMultigrid to false.
+checkMatrixFreeOperator: 2896 dofs (1008 Dirichlet), 64 cells; PCG to relative residual 1e-10 (right-hand side 1.68093 s):
+  two-level (Chebyshev degree 2, eigenvalue ratio 20, element Schwarz diagonal, lambda_max 3.073; Galerkin coarse, 1536 coarse dofs): 12 iterations, kappa ~ 1.85067 (lambda in [0.540342, 0.999997]), 2.11465 s (setup 1.89965 s: prolongation 0.581833 coarse operator 0.297149 coarse factorization 0.00545933 smoother diagonal 0.596849 lambda_max 0.417513)
+SharedScratchStorage avoided 3888 device allocations.
+
+***********************  FieldContainer allocation report ***********************
+650833 Views/FieldContainers have been allocated.
+Total bytes allocated:                497844256 (474.781 MB)
+Net bytes allocated:                  0 (0 MB)
+Net bytes allocated, high water mark: 967712 (0.922882 MB)
+
+**************************** "Device" allocation report ************************************
+** (These are allocations that really occurred on host, but would be on device for CUDA ) **
+684686 Views/FieldContainers have been allocated.
+Total bytes allocated:                587687932 (560.463 MB)
+Net bytes allocated:                  88885776 (84.7681 MB)
+Net bytes allocated, high water mark: 88945788 (84.8253 MB)
+
+**************************** Total Device allocation report *****************************************
+** ( These are allocations that would be on device for CUDA, some of which were avoided on host  ) **
+** (Note that due to SharedScratchStorage, the actual numbers on CUDA may be substantially lower ) **
+684686 Views/FieldContainers have been allocated.
+Total bytes allocated:                587687932 (560.463 MB)
+Net bytes allocated:                  88885776 (84.7681 MB)
+Net bytes allocated, high water mark: 88945788 (84.8253 MB)
+
+
+************************** Deep Copy Report ******************************
+** (Note: only counts calls to Kokkos::deep_copy() from FieldContainer) **
+device-to-host: 54530 deep copies, 129971904 bytes copied.
+host-to-device: 25617 deep copies, 20212240 bytes copied.
+
+These are the functions that were called that do not have their own device-path values() implementation:
+SqrtFunction (208)
+PhysicalSolutionExtrusion (192)
+MeshSkeletonCharacteristicFunction (32)
+HeavisideFunction (32)
+(missing class name) (32)

@@ -1,0 +1,99 @@
+Proximal Galerkin positivity enforcement: disabled
+Running relativistic planar MITL problem.
+A_min:              2.78273 [units]
+A_a:                2.97752 [units]
+J:                  1e+10 [A/m^2]
+gap voltage:        1e+06 [V]
+E scaling :         5.10999e+07
+potential scaling : 510999
+spatial scaling :   0.01
+n scaling :         2.82396e+17
+temporal scaling :  3.33564e-11
+velocity scaling :  2.99792e+08
+c scaled:           1
+computational domain width: 1
+physical domain width: 0.01
+initial time division: 0
+v_beam:   5.84552e+07 [m/s] (0.194986 c)
+uMin:     -9.96246 (-0.995 c)
+uMax:     9.96246 (0.995 c)
+uy range: [-9.96246, 9.96246]
+ux vertices (8 elements): -9.96246 -7.47185 -4.98123 -2.49062 0 2.49062 4.98123 7.47185 9.96246
+uy vertices (8 elements): -9.96246 -7.47185 -4.98123 -2.49062 0 2.49062 4.98123 7.47185 9.96246
+sigma:    0.0497003
+u0:       0.198801
+v0:       0.194986
+gamma0:   1.01957
+n0:       3708.44
+omega_p:  2.99792e+10
+Physical mesh has 8 elements.
+*******************************************************************
+*                     Starting Time Slab 0                        *
+*******************************************************************
+numVlasovDofs = 21824; setting useGeometricMultigrid to true.
+
+
+Solving substep 1 of up to 1 (with early stop when f update is below 1e-08)
+
+*******************************************************
+***** Belos Iterative Solver:  Pseudo Block CG 
+***** Maximum Iterations: 10000
+***** Block Size: 1
+***** Residual Test: 
+*****   Test 1 : Belos::StatusTestGenResNorm<>: (2-Norm Imp Res Vec) / (2-Norm RHS ), tol = 1e-09
+*******************************************************
+Iter     0, [ 1] :    6.866968e-01
+Iter    40, [ 1] :    7.010553e-10
+Condition number estimate: 39.4184
+space-charge-limited emission: substep 1, E(0) = -0.00527129 (0.00269362 E0), n_emit = 1 n0 -> 1.00269 n0, dE(0)/dn = 0 per n0
+checkMatrixFreeOperator: 21824 dofs, 512 cells, quadrature enrichment 4 (the driver's: 0): |S x - A x| / |A x| = 1.73682e-06; assembly 84.6892 s, matrix-free setup + first application 17.0796 s, application 0.239557 s; |diag(S) - diag(A)| / |diag(A)| = 1.86683e-06, diagonal 5.64813 s
+checkMatrixFreeOperator: Jacobi PCG (shared-eigenbasis diagonal) to relative residual 1e-10: 170 iterations, 36.583 s (setup 6.64854 s); direct solve (assembly included) 90.9204 s; |u_PCG - u_direct| / |u_direct| = 0.000106566 (5824 Dirichlet dofs)
+Time slab 0, memory HWM: 2.46102 GB
+Time slab 0, f min: -12.6094
+Time slab 0, f max: 16.3128
+Updating tensor-native moment diagnostics.
+Tensor-native moment diagnostics updated.
+Visualization name shortened to keep paths within Open MPI's limit:
+  relativistic-planar-MITLVlasov_relSigma0.25_J1e+10_serendipity_fullTensorTest_p2_dp2_8x1x8x8_ratio1.07_GraphL2100_transportScale1.6_a1.8_a0.65_slab0
+  -> relativistic-planar-MITLVlasov_relSigma0.25_J1e+10_serendipity_fullTensorTest_p2_dp2_8x1x8x8_ratio1.07_GraphL2100_tr_58707fc0_slab0
+Exporting Maxwell solution.
+E(0) at final time is -0.00527129 (0.00269362 E0); emitted density 1.00269 n0 (space-charge-limited emission).
+SharedScratchStorage avoided 76289 device allocations.
+
+***********************  FieldContainer allocation report ***********************
+8252926 Views/FieldContainers have been allocated.
+Total bytes allocated:                274074259384 (261378 MB)
+Net bytes allocated:                  0 (0 MB)
+Net bytes allocated, high water mark: 2302795144 (2196.12 MB)
+
+**************************** "Device" allocation report ************************************
+** (These are allocations that really occurred on host, but would be on device for CUDA ) **
+8773518 Views/FieldContainers have been allocated.
+Total bytes allocated:                277725473284 (264860 MB)
+Net bytes allocated:                  3616405976 (3448.87 MB)
+Net bytes allocated, high water mark: 4733464972 (4514.18 MB)
+
+**************************** Total Device allocation report *****************************************
+** ( These are allocations that would be on device for CUDA, some of which were avoided on host  ) **
+** (Note that due to SharedScratchStorage, the actual numbers on CUDA may be substantially lower ) **
+8773518 Views/FieldContainers have been allocated.
+Total bytes allocated:                277725473284 (264860 MB)
+Net bytes allocated:                  3616405976 (3448.87 MB)
+Net bytes allocated, high water mark: 4733464972 (4514.18 MB)
+
+
+************************** Deep Copy Report ******************************
+** (Note: only counts calls to Kokkos::deep_copy() from FieldContainer) **
+device-to-host: 859628 deep copies, 46047292424 bytes copied.
+host-to-device: 497797 deep copies, 22099690744 bytes copied.
+
+These are the functions that were called that do not have their own device-path values() implementation:
+SqrtFunction (3390)
+PhysicalSolutionExtrusion (3198)
+MeshSkeletonCharacteristicFunction (384)
+HeavisideFunction (384)
+(missing class name) (384)
+FinalTimeSolutionFunction (32)
+tensor Maxwell rho RHS (4)
+tensor Maxwell Jz (4)
+tensor Maxwell Jx (4)

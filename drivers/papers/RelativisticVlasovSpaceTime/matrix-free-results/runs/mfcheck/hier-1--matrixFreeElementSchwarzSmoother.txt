@@ -1,0 +1,71 @@
+Proximal Galerkin positivity enforcement: disabled
+Running relativistic planar MITL problem.
+A_min:              2.78273 [units]
+A_a:                2.97752 [units]
+J:                  1e+10 [A/m^2]
+gap voltage:        1e+06 [V]
+E scaling :         5.10999e+07
+potential scaling : 510999
+spatial scaling :   0.01
+n scaling :         2.82396e+17
+temporal scaling :  3.33564e-11
+velocity scaling :  2.99792e+08
+c scaled:           1
+computational domain width: 1
+physical domain width: 0.01
+initial time division: 0
+v_beam:   5.84552e+07 [m/s] (0.194986 c)
+uMin:     -9.96246 (-0.995 c)
+uMax:     9.96246 (0.995 c)
+uy range: [-9.96246, 9.96246]
+ux vertices (2 elements): -9.96246 0 9.96246
+uy vertices (2 elements): -9.96246 0 9.96246
+sigma:    0.0497003
+u0:       0.198801
+v0:       0.194986
+gamma0:   1.01957
+n0:       3708.44
+omega_p:  2.99792e+10
+Physical mesh has 8 elements.
+*******************************************************************
+*                     Starting Time Slab 0                        *
+*******************************************************************
+numVlasovDofs = 5344; setting useGeometricMultigrid to false.
+Note: using tensor-product polynomial orders in GMGOperator.  This is supported so long as no anisotropic refinements are done in the polynomial order.  A small upgrade to GMGOperator's lookup tables would be required to support anisotropic p-refinements.
+checkMatrixFreeOperator: 5344 dofs (1568 Dirichlet), 128 cells; PCG to relative residual 1e-10 (right-hand side 3.15772 s):
+  two-level (Chebyshev degree 4, eigenvalue ratio 20, element Schwarz diagonal, lambda_max 3.18124; Galerkin coarse, 2816 coarse dofs, 2 coarse level(s) by GMG): 9 iterations, kappa ~ 1.49281 (lambda in [0.669226, 0.99903]), 5.13504 s (setup 5.78087 s: prolongation 1.37237 coarse operator 0.648395 coarse GMG hierarchy 1.5794 smoother diagonal 1.31998 lambda_max 0.858559)
+SharedScratchStorage avoided 7996 device allocations.
+
+***********************  FieldContainer allocation report ***********************
+1551226 Views/FieldContainers have been allocated.
+Total bytes allocated:                994728480 (948.647 MB)
+Net bytes allocated:                  0 (0 MB)
+Net bytes allocated, high water mark: 991448 (0.945518 MB)
+
+**************************** "Device" allocation report ************************************
+** (These are allocations that really occurred on host, but would be on device for CUDA ) **
+1638097 Views/FieldContainers have been allocated.
+Total bytes allocated:                1181602268 (1126.86 MB)
+Net bytes allocated:                  184598304 (176.047 MB)
+Net bytes allocated, high water mark: 184701828 (176.145 MB)
+
+**************************** Total Device allocation report *****************************************
+** ( These are allocations that would be on device for CUDA, some of which were avoided on host  ) **
+** (Note that due to SharedScratchStorage, the actual numbers on CUDA may be substantially lower ) **
+1638097 Views/FieldContainers have been allocated.
+Total bytes allocated:                1181602268 (1126.86 MB)
+Net bytes allocated:                  184598304 (176.047 MB)
+Net bytes allocated, high water mark: 184701828 (176.145 MB)
+
+
+************************** Deep Copy Report ******************************
+** (Note: only counts calls to Kokkos::deep_copy() from FieldContainer) **
+device-to-host: 129724 deep copies, 252931216 bytes copied.
+host-to-device: 69885 deep copies, 42426208 bytes copied.
+
+These are the functions that were called that do not have their own device-path values() implementation:
+SqrtFunction (416)
+PhysicalSolutionExtrusion (384)
+MeshSkeletonCharacteristicFunction (64)
+HeavisideFunction (64)
+(missing class name) (64)

@@ -1,0 +1,157 @@
+Proximal Galerkin positivity enforcement: disabled
+Running relativistic planar MITL problem.
+A_min:              2.78273 [units]
+A_a:                4.17409 [units]
+J:                  5e+08 [A/m^2]
+gap voltage:        1e+06 [V]
+E scaling :         5.10999e+07
+potential scaling : 510999
+spatial scaling :   0.01
+n scaling :         2.82396e+17
+temporal scaling :  3.33564e-11
+velocity scaling :  2.99792e+08
+c scaled:           1
+computational domain width: 1
+physical domain width: 0.01
+initial time division: 0
+v_beam:   5.84552e+07 [m/s] (0.194986 c)
+uMin:     -9.96246 (-0.995 c)
+uMax:     9.96246 (0.995 c)
+uy range: [-9.96246, 9.96246]
+ux vertices (11 elements): -9.96246 -3.77723 -1.09341 -0.198801 0 0.0994007 0.198801 0.298202 0.596404 1.49101 4.17483 9.96246
+uy vertices (10 elements): -9.96246 -3.97603 -1.29221 -0.397603 -0.0994007 0 0.0994007 0.397603 1.29221 3.97603 9.96246
+sigma:    0.0497003
+u0:       0.198801
+v0:       0.194986
+gamma0:   1.01957
+n0:       185.422
+omega_p:  2.99792e+10
+Physical mesh has 8 elements.
+*******************************************************************
+*                     Starting Time Slab 0                        *
+*******************************************************************
+numVlasovDofs = 140386; setting useGeometricMultigrid to true.
+
+
+Solving substep 1 of up to 2 (with early stop when f update is below 0.0001)
+
+*******************************************************
+***** Belos Iterative Solver:  Pseudo Block CG 
+***** Maximum Iterations: 10000
+***** Block Size: 1
+***** Residual Test: 
+*****   Test 1 : Belos::StatusTestGenResNorm<>: (2-Norm Imp Res Vec) / (2-Norm RHS ), tol = 1e-09
+*******************************************************
+Iter     0, [ 1] :    9.951594e-01
+Iter    45, [ 1] :    9.458990e-10
+Condition number estimate: 45.925
+space-charge-limited emission: substep 1, E(0) = 1.34866 (-0.689162 E0), n_emit = 1 n0 -> 0.5 n0, dE(0)/dn = 0 per n0
+
+
+Solving substep 2 of up to 2 (with early stop when f update is below 0.0001)
+
+*******************************************************
+***** Belos Iterative Solver:  Pseudo Block CG 
+***** Maximum Iterations: 10000
+***** Block Size: 1
+***** Residual Test: 
+*****   Test 1 : Belos::StatusTestGenResNorm<>: (2-Norm Imp Res Vec) / (2-Norm RHS ), tol = 1e-09
+*******************************************************
+Iter     0, [ 1] :    1.004326e+00
+Iter    45, [ 1] :    8.875414e-10
+Condition number estimate: 37.9701
+space-charge-limited emission: substep 2, E(0) = -0.302439 (0.154546 E0), n_emit = 0.5 n0 -> 0.591587 n0, dE(0)/dn = 3.30219 per n0
+Substep 2, relative L^2 norm of difference in f: 1.05908
+checkMatrixFreeOperator: cell 0 trial dofs 232 (f: 1 x 16 (degree 1) \widehat{t}_n: 8 x 27 (degree 2) ), test dofs 625
+checkMatrixFreeOperator: wrote the diagonal and the dof layout to /workspace/deps/runs/diagfit/L0-ft-a2.dump; waiting for /workspace/deps/runs/diagfit/L0-ft-a2.dump.ready
+  fitted diagonal exact: 104584 values read
+  Jacobi with diagonal exact: 225 iterations to 1e-12, kappa ~ 389.865 (lambda in [0.00983815, 3.83555]), 86.3388 s
+  fitted diagonal rank1-als: 104584 values read
+  Jacobi with diagonal rank1-als: 2417 iterations to 1e-12, kappa ~ 61746.8 (lambda in [0.00562139, 347.103]), 1040.39 s
+  fitted diagonal rank1-logadditive: 104584 values read
+  Jacobi with diagonal rank1-logadditive: 559 iterations to 1e-12, kappa ~ 3473.25 (lambda in [0.00759814, 26.3903]), 227.016 s
+  fitted diagonal tt-rank2: 104584 values read
+  Jacobi with diagonal tt-rank2: 374 iterations to 1e-12, kappa ~ 1220.59 (lambda in [0.00954488, 11.6504]), 142.862 s
+  fitted diagonal tt-rank4: 104584 values read
+  Jacobi with diagonal tt-rank4: 244 iterations to 1e-12, kappa ~ 488.747 (lambda in [0.00992875, 4.85265]), 93.7768 s
+  fitted diagonal tt-tol0.1: 104584 values read
+  Jacobi with diagonal tt-tol0.1: 379 iterations to 1e-12, kappa ~ 1274.94 (lambda in [0.0115672, 14.7475]), 142.888 s
+  fitted diagonal tt-tol0.03: 104584 values read
+  Jacobi with diagonal tt-tol0.03: 352 iterations to 1e-12, kappa ~ 1085.34 (lambda in [0.0103381, 11.2203]), 136.498 s
+  fitted diagonal tt-tol0.01: 104584 values read
+  Jacobi with diagonal tt-tol0.01: 277 iterations to 1e-12, kappa ~ 636.527 (lambda in [0.00973763, 6.19826]), 108.761 s
+checkMatrixFreeOperator: 140386 dofs (35802 Dirichlet), 880 cells; PCG to relative residual 1e-10 (right-hand side 25.777 s):
+  point Jacobi:       178 iterations, kappa ~ 372.406 (lambda in [0.0102994, 3.83555]), 67.4329 s (setup 35.0418 s)
+  trace-block Jacobi: 174 iterations, kappa ~ 352.809 (lambda in [0.0104389, 3.68294]), 72.1824 s (setup 34.1202 s)
+Time slab 0, memory HWM: 2.82868 GB
+Time slab 0, f min: -1107.98
+Time slab 0, f max: 8250.11
+Updating tensor-native moment diagnostics.
+Tensor-native moment diagnostics updated.
+Visualization name shortened to keep paths within Open MPI's limit:
+  relativistic-planar-MITLVlasov_relSigma0.25_J5e+08_fullTensorBasis_p2_dp2_8x1x11x10_ratio1.5_GraphL2100_transportScale1.6_a6.11_a4.15_slab0
+  -> relativistic-planar-MITLVlasov_relSigma0.25_J5e+08_fullTensorBasis_p2_dp2_8x1x11x10_ratio1.5_GraphL2100_transportScale1_5b42583f_slab0
+Exporting Maxwell solution.
+E(0) at final time is -0.302439 (0.154546 E0); emitted density 0.591587 n0 (space-charge-limited emission).
+SharedScratchStorage avoided 130084 device allocations.
+
+***********************  FieldContainer allocation report ***********************
+64493454 Views/FieldContainers have been allocated.
+Total bytes allocated:                278879791512 (265960 MB)
+Net bytes allocated:                  0 (0 MB)
+Net bytes allocated, high water mark: 386124080 (368.237 MB)
+
+**************************** "Device" allocation report ************************************
+** (These are allocations that really occurred on host, but would be on device for CUDA ) **
+65508360 Views/FieldContainers have been allocated.
+Total bytes allocated:                284326846700 (271155 MB)
+Net bytes allocated:                  5357944856 (5109.73 MB)
+Net bytes allocated, high water mark: 5375856444 (5126.82 MB)
+
+**************************** Total Device allocation report *****************************************
+** ( These are allocations that would be on device for CUDA, some of which were avoided on host  ) **
+** (Note that due to SharedScratchStorage, the actual numbers on CUDA may be substantially lower ) **
+65508360 Views/FieldContainers have been allocated.
+Total bytes allocated:                284326846700 (271155 MB)
+Net bytes allocated:                  5357944856 (5109.73 MB)
+Net bytes allocated, high water mark: 5375856444 (5126.82 MB)
+
+
+************************** Deep Copy Report ******************************
+** (Note: only counts calls to Kokkos::deep_copy() from FieldContainer) **
+device-to-host: 1674234 deep copies, 64312889128 bytes copied.
+host-to-device: 977966 deep copies, 38163773760 bytes copied.
+
+These are the functions that were called that do not have their own device-path values() implementation:
+SqrtFunction (5802)
+PhysicalSolutionExtrusion (5472)
+MeshSkeletonCharacteristicFunction (660)
+HeavisideFunction (660)
+(missing class name) (660)
+FinalTimeSolutionFunction (32)
+tensor Maxwell rho RHS (6)
+tensor Maxwell Jz (6)
+tensor Maxwell Jx (6)
+	Command being timed: "timeout 20000 ./PlanarMITLRelativisticSpaceTime --xElements=8 --tElements=1 --tWidth=1e-1 --gradedVelocityMesh --velocityCoreWidthFactor=2 --velocityCoreHalfWidthFactor=2 --velocityGrowthRatio=3 --dp=2 --numTimeSlabs=1 --ratio=1.5 --J=5e8 --minSubsteps=2 --maxSubsteps=2 --fixedPointTol=1e-4 --useGraphTestNorm --L2WeightGraph=1e2 --L2WeightGraphTransportScale=1.6 --L2WeightGraphAccelerationBounds=6.11,4.15 --separableGraphTestNorm --useFullTensorTestBasis --solutionOutputFrequency=0 --outputDir=/workspace/deps/runs/prod --checkMatrixFreeOperator --matrixFreeCheckAfterSolve --noMatrixFreeCheckAssembled --noMatrixFreeOneLevel --matrixFreeQuadratureEnrichment=0 --p=2 --numUniformRefinements=0 --matrixFreeOneLevel --noMatrixFreeTwoLevel --matrixFreeDiagonalFit=/workspace/deps/runs/diagfit/L0-ft-a2.dump"
+	User time (seconds): 2739.50
+	System time (seconds): 19.34
+	Percent of CPU this job got: 92%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 49:58.07
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 2966088
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 56
+	Minor (reclaiming a frame) page faults: 8703993
+	Voluntary context switches: 1286
+	Involuntary context switches: 37543
+	Swaps: 0
+	File system inputs: 5608
+	File system outputs: 42008
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0

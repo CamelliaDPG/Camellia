@@ -1,0 +1,201 @@
+Proximal Galerkin positivity enforcement: disabled
+Running relativistic planar MITL problem.
+A_min:              2.78273 [units]
+A_a:                4.17409 [units]
+J:                  5e+08 [A/m^2]
+gap voltage:        1e+06 [V]
+E scaling :         5.10999e+07
+potential scaling : 510999
+spatial scaling :   0.01
+n scaling :         2.82396e+17
+temporal scaling :  3.33564e-11
+velocity scaling :  2.99792e+08
+c scaled:           1
+computational domain width: 1
+physical domain width: 0.01
+initial time division: 0
+v_beam:   5.84552e+07 [m/s] (0.194986 c)
+uMin:     -9.96246 (-0.995 c)
+uMax:     9.96246 (0.995 c)
+uy range: [-9.96246, 9.96246]
+ux vertices (11 elements): -9.96246 -3.77723 -1.09341 -0.198801 0 0.0994007 0.198801 0.298202 0.596404 1.49101 4.17483 9.96246
+uy vertices (10 elements): -9.96246 -3.97603 -1.29221 -0.397603 -0.0994007 0 0.0994007 0.397603 1.29221 3.97603 9.96246
+sigma:    0.0497003
+u0:       0.198801
+v0:       0.194986
+gamma0:   1.01957
+n0:       185.422
+omega_p:  2.99792e+10
+Physical mesh has 8 elements.
+*******************************************************************
+*                     Starting Time Slab 0                        *
+*******************************************************************
+numVlasovDofs = 37146; setting useGeometricMultigrid to true.
+
+
+Solving substep 1 of up to 2 (with early stop when f update is below 0.0001)
+
+*******************************************************
+***** Belos Iterative Solver:  Pseudo Block CG 
+***** Maximum Iterations: 10000
+***** Block Size: 1
+***** Residual Test: 
+*****   Test 1 : Belos::StatusTestGenResNorm<>: (2-Norm Imp Res Vec) / (2-Norm RHS ), tol = 1e-09
+*******************************************************
+Iter     0, [ 1] :    9.958864e-01
+Iter    27, [ 1] :    8.704806e-10
+Condition number estimate: 15.1352
+space-charge-limited emission: substep 1, E(0) = 1.14828 (-0.586768 E0), n_emit = 1 n0 -> 0.5 n0, dE(0)/dn = 0 per n0
+
+
+Solving substep 2 of up to 2 (with early stop when f update is below 0.0001)
+
+*******************************************************
+***** Belos Iterative Solver:  Pseudo Block CG 
+***** Maximum Iterations: 10000
+***** Block Size: 1
+***** Residual Test: 
+*****   Test 1 : Belos::StatusTestGenResNorm<>: (2-Norm Imp Res Vec) / (2-Norm RHS ), tol = 1e-09
+*******************************************************
+Iter     0, [ 1] :    9.625531e-01
+Iter    28, [ 1] :    5.463094e-10
+Condition number estimate: 14.3677
+space-charge-limited emission: substep 2, E(0) = -0.41985 (0.214543 E0), n_emit = 0.5 n0 -> 0.63387 n0, dE(0)/dn = 3.13625 per n0
+Substep 2, relative L^2 norm of difference in f: 0.933533
+checkMatrixFreeOperator: 37146 dofs (9282 Dirichlet), 880 cells; PCG to relative residual 1e-10 (right-hand side 24.5754 s):
+  multigrid variant sweep:4:20 (lambda_max 24.7811, Chebyshev interval [1.23906, 24.7811], 1 coarse level(s)): 15 iterations, kappa ~ 3.87194 (lambda in [0.258268, 1]), 60.2972 s (setup 32.4628 s)
+  slowest error mode of variant sweep:4:20: reduction per V-cycle ~ 0.761691
+  slowest error mode (sweep:4:20): |x|^2 by dof class: field 3.0521e-09 t-face 0.0694301 ux-face 0.486091 uy-face 0.424909 x-face 0.0195702
+  cells with the largest |x|^2 (cell centroid x, t, u_x, u_y: weight):
+    0.00390625 0.05 2.83292 0.844906: 0.202131; widths 0.0078125 0.1 2.68382 0.894606; beta ranges [0.7106, 0.965481] [1, 1] [-1.73488, 1.52831] [2.91655, 4.03486]
+    0.0117188 0.05 2.83292 0.844906: 0.194907; widths 0.0078125 0.1 2.68382 0.894606; beta ranges [0.7106, 0.965481] [1, 1] [-1.04948, 1.53018] [2.92489, 4.03568]
+    0.00390625 0.05 7.06864 0.844906: 0.136546; widths 0.0078125 0.1 5.78763 0.894606; beta ranges [0.940868, 0.993707] [1, 1] [-0.565556, 1.77798] [3.86165, 4.15282]
+    0.0117188 0.05 2.83292 0.248502: 0.133498; widths 0.0078125 0.1 2.68382 0.298202; beta ranges [0.833685, 0.97047] [1, 1] [0.398006, 1.85471] [3.43152, 4.05653]
+    0.0234375 0.05 2.83292 0.844906: 0.132897; widths 0.015625 0.1 2.68382 0.894606; beta ranges [0.7106, 0.965481] [1, 1] [-0.692902, 1.52949] [2.93716, 4.03602]
+    0.0234375 0.05 2.83292 0.248502: 0.117757; widths 0.015625 0.1 2.68382 0.298202; beta ranges [0.833685, 0.97047] [1, 1] [0.76065, 1.85404] [3.44591, 4.05688]
+    0.0117188 0.05 7.06864 0.844906: 0.107417; widths 0.0078125 0.1 5.78763 0.894606; beta ranges [0.940868, 0.993707] [1, 1] [0.123194, 1.7799] [3.87269, 4.15366]
+    0.046875 0.05 2.83292 0.844906: 0.104552; widths 0.03125 0.1 2.68382 0.894606; beta ranges [0.7106, 0.965481] [1, 1] [-0.438205, 1.52123] [2.95314, 4.03421]
+    0.00390625 0.05 2.83292 0.248502: 0.0949647; widths 0.0078125 0.1 2.68382 0.298202; beta ranges [0.833685, 0.97047] [1, 1] [-0.291527, 1.85277] [3.42173, 4.05571]
+    0.046875 0.05 2.83292 0.248502: 0.0787695; widths 0.03125 0.1 2.68382 0.298202; beta ranges [0.833685, 0.97047] [1, 1] [1.02326, 1.84545] [3.46466, 4.05506]
+    0.00390625 0.05 7.06864 0.248502: 0.0743073; widths 0.0078125 0.1 5.78763 0.298202; beta ranges [0.972192, 0.994651] [1, 1] [0.176022, 1.91771] [3.99022, 4.15677]
+    0.0117188 0.05 7.06864 0.248502: 0.0621569; widths 0.0078125 0.1 5.78763 0.298202; beta ranges [0.972192, 0.994651] [1, 1] [0.866892, 1.91966] [4.00163, 4.1576]
+  multigrid variant sweep:4:120 (lambda_max 24.7811, Chebyshev interval [0.206509, 24.7811], 1 coarse level(s)): 14 iterations, kappa ~ 3.14092 (lambda in [0.318378, 1]), 55.3912 s (setup 24.7946 s)
+  slowest error mode of variant sweep:4:120: reduction per V-cycle ~ 0.703935
+  slowest error mode (sweep:4:120): |x|^2 by dof class: field 2.98243e-09 t-face 0.0415231 ux-face 0.548656 uy-face 0.390797 x-face 0.0190245
+  cells with the largest |x|^2 (cell centroid x, t, u_x, u_y: weight):
+    0.0117188 0.05 2.83292 0.844906: 0.195357; widths 0.0078125 0.1 2.68382 0.894606; beta ranges [0.7106, 0.965481] [1, 1] [-1.04948, 1.53018] [2.92489, 4.03568]
+    0.00390625 0.05 2.83292 0.844906: 0.16215; widths 0.0078125 0.1 2.68382 0.894606; beta ranges [0.7106, 0.965481] [1, 1] [-1.73488, 1.52831] [2.91655, 4.03486]
+    0.0117188 0.05 2.83292 0.248502: 0.122547; widths 0.0078125 0.1 2.68382 0.298202; beta ranges [0.833685, 0.97047] [1, 1] [0.398006, 1.85471] [3.43152, 4.05653]
+    0.0117188 0.05 7.06864 0.844906: 0.118398; widths 0.0078125 0.1 5.78763 0.894606; beta ranges [0.940868, 0.993707] [1, 1] [0.123194, 1.7799] [3.87269, 4.15366]
+    0.00390625 0.05 7.06864 0.844906: 0.110775; widths 0.0078125 0.1 5.78763 0.894606; beta ranges [0.940868, 0.993707] [1, 1] [-0.565556, 1.77798] [3.86165, 4.15282]
+    0.0234375 0.05 2.83292 0.844906: 0.108595; widths 0.015625 0.1 2.68382 0.894606; beta ranges [0.7106, 0.965481] [1, 1] [-0.692902, 1.52949] [2.93716, 4.03602]
+    0.00390625 0.05 2.83292 0.248502: 0.0938042; widths 0.0078125 0.1 2.68382 0.298202; beta ranges [0.833685, 0.97047] [1, 1] [-0.291527, 1.85277] [3.42173, 4.05571]
+    0.0234375 0.05 2.83292 0.248502: 0.0893566; widths 0.015625 0.1 2.68382 0.298202; beta ranges [0.833685, 0.97047] [1, 1] [0.76065, 1.85404] [3.44591, 4.05688]
+    0.046875 0.05 2.83292 0.844906: 0.0828104; widths 0.03125 0.1 2.68382 0.894606; beta ranges [0.7106, 0.965481] [1, 1] [-0.438205, 1.52123] [2.95314, 4.03421]
+    0.00390625 0.05 7.06864 0.248502: 0.0705121; widths 0.0078125 0.1 5.78763 0.298202; beta ranges [0.972192, 0.994651] [1, 1] [0.176022, 1.91771] [3.99022, 4.15677]
+    0.0117188 0.05 7.06864 0.248502: 0.0659117; widths 0.0078125 0.1 5.78763 0.298202; beta ranges [0.972192, 0.994651] [1, 1] [0.866892, 1.91966] [4.00163, 4.1576]
+    0.046875 0.05 2.83292 0.248502: 0.0582571; widths 0.03125 0.1 2.68382 0.298202; beta ranges [0.833685, 0.97047] [1, 1] [1.02326, 1.84545] [3.46466, 4.05506]
+  multigrid variant sweep:8:120 (lambda_max 24.7811, Chebyshev interval [0.206509, 24.7811], 1 coarse level(s)): 9 iterations, kappa ~ 1.79379 (lambda in [0.55748, 1]), 62.2067 s (setup 24.4765 s)
+  slowest error mode of variant sweep:8:120: reduction per V-cycle ~ 0.502094
+  slowest error mode (sweep:8:120): |x|^2 by dof class: field 1.08468e-08 t-face 0.0626706 ux-face 0.199263 uy-face 0.702094 x-face 0.0359732
+  cells with the largest |x|^2 (cell centroid x, t, u_x, u_y: weight):
+    0.0234375 0.05 2.83292 0.844906: 0.184047; widths 0.015625 0.1 2.68382 0.894606; beta ranges [0.7106, 0.965481] [1, 1] [-0.692902, 1.52949] [2.93716, 4.03602]
+    0.046875 0.05 2.83292 0.844906: 0.1543; widths 0.03125 0.1 2.68382 0.894606; beta ranges [0.7106, 0.965481] [1, 1] [-0.438205, 1.52123] [2.95314, 4.03421]
+    0.0234375 0.05 2.83292 0.248502: 0.154272; widths 0.015625 0.1 2.68382 0.298202; beta ranges [0.833685, 0.97047] [1, 1] [0.76065, 1.85404] [3.44591, 4.05688]
+    0.0117188 0.05 2.83292 0.844906: 0.133665; widths 0.0078125 0.1 2.68382 0.894606; beta ranges [0.7106, 0.965481] [1, 1] [-1.04948, 1.53018] [2.92489, 4.03568]
+    0.0117188 0.05 2.83292 0.248502: 0.117153; widths 0.0078125 0.1 2.68382 0.298202; beta ranges [0.833685, 0.97047] [1, 1] [0.398006, 1.85471] [3.43152, 4.05653]
+    0.046875 0.05 2.83292 0.248502: 0.114251; widths 0.03125 0.1 2.68382 0.298202; beta ranges [0.833685, 0.97047] [1, 1] [1.02326, 1.84545] [3.46466, 4.05506]
+    0.00390625 0.05 2.83292 0.844906: 0.0931188; widths 0.0078125 0.1 2.68382 0.894606; beta ranges [0.7106, 0.965481] [1, 1] [-1.73488, 1.52831] [2.91655, 4.03486]
+    0.0234375 0.05 7.06864 0.844906: 0.0801886; widths 0.015625 0.1 5.78763 0.894606; beta ranges [0.940868, 0.993707] [1, 1] [0.484685, 1.77923] [3.88893, 4.15402]
+    0.046875 0.05 7.06864 0.844906: 0.0742436; widths 0.03125 0.1 5.78763 0.894606; beta ranges [0.940868, 0.993707] [1, 1] [0.745792, 1.77072] [3.9101, 4.15216]
+    0.0234375 0.05 7.06864 0.248502: 0.0659078; widths 0.015625 0.1 5.78763 0.298202; beta ranges [0.972192, 0.994651] [1, 1] [1.2315, 1.91901] [4.0184, 4.15796]
+    0.0117188 0.05 7.06864 0.844906: 0.0530334; widths 0.0078125 0.1 5.78763 0.894606; beta ranges [0.940868, 0.993707] [1, 1] [0.123194, 1.7799] [3.87269, 4.15366]
+    0.046875 0.05 7.06864 0.248502: 0.0519929; widths 0.03125 0.1 5.78763 0.298202; beta ranges [0.972192, 0.994651] [1, 1] [1.49667, 1.91035] [4.04027, 4.1561]
+  multigrid variant es:4:20 (lambda_max 3.95255, Chebyshev interval [0.197627, 3.95255], 1 coarse level(s)): 8 iterations, kappa ~ 1.41473 (lambda in [0.706848, 1]), 31.4582 s (setup 24.0408 s)
+  slowest error mode of variant es:4:20: reduction per V-cycle ~ 0.318665
+  slowest error mode (es:4:20): |x|^2 by dof class: field 6.01177e-10 t-face 0.0162226 ux-face 0.802825 uy-face 0.171396 x-face 0.0095566
+  cells with the largest |x|^2 (cell centroid x, t, u_x, u_y: weight):
+    0.00390625 0.05 7.06864 -0.0497003: 0.20147; widths 0.0078125 0.1 5.78763 0.0994007; beta ranges [0.975419, 0.994718] [1, 1] [0.522249, 2.0532] [4.00346, 4.15705]
+    0.00390625 0.05 2.83292 -0.0497003: 0.200848; widths 0.0078125 0.1 2.68382 0.0994007; beta ranges [0.849433, 0.970828] [1, 1] [0.524873, 2.17434] [3.48637, 4.05721]
+    0.0117188 0.05 7.06864 -0.0497003: 0.124791; widths 0.0078125 0.1 5.78763 0.0994007; beta ranges [0.975419, 0.994718] [1, 1] [1.21411, 2.05518] [4.01491, 4.15789]
+    0.0117188 0.05 2.83292 -0.0497003: 0.117811; widths 0.0078125 0.1 2.68382 0.0994007; beta ranges [0.849433, 0.970828] [1, 1] [1.21674, 2.17634] [3.49634, 4.05803]
+    0.00390625 0.05 7.06864 0.0497003: 0.105463; widths 0.0078125 0.1 5.78763 0.0994007; beta ranges [0.975419, 0.994718] [1, 1] [0.434983, 1.96435] [4.00346, 4.15705]
+    0.00390625 0.05 2.83292 0.0497003: 0.105084; widths 0.0078125 0.1 2.68382 0.0994007; beta ranges [0.849433, 0.970828] [1, 1] [0.316011, 1.96168] [3.48637, 4.05721]
+    0.00390625 0.05 7.06864 -0.248502: 0.0981901; widths 0.0078125 0.1 5.78763 0.298202; beta ranges [0.972192, 0.994651] [1, 1] [0.568051, 2.31688] [3.99022, 4.15677]
+    0.00390625 0.05 2.83292 -0.248502: 0.0971809; widths 0.0078125 0.1 2.68382 0.298202; beta ranges [0.833685, 0.97047] [1, 1] [0.631832, 2.79295] [3.42173, 4.05571]
+    0.0117188 0.05 7.06864 0.0497003: 0.0849972; widths 0.0078125 0.1 5.78763 0.0994007; beta ranges [0.975419, 0.994718] [1, 1] [1.12659, 1.96631] [4.01491, 4.15789]
+    0.0117188 0.05 2.83292 0.0497003: 0.0802213; widths 0.0078125 0.1 2.68382 0.0994007; beta ranges [0.849433, 0.970828] [1, 1] [1.00728, 1.96363] [3.49634, 4.05803]
+    0.0117188 0.05 7.06864 -0.248502: 0.0587603; widths 0.0078125 0.1 5.78763 0.298202; beta ranges [0.972192, 0.994651] [1, 1] [1.26004, 2.31891] [4.00163, 4.1576]
+    0.0117188 0.05 2.83292 -0.248502: 0.0529296; widths 0.0078125 0.1 2.68382 0.298202; beta ranges [0.833685, 0.97047] [1, 1] [1.32401, 2.79507] [3.43152, 4.05653]
+Time slab 0, memory HWM: 0.865372 GB
+Time slab 0, f min: -2163.49
+Time slab 0, f max: 4820.5
+Updating tensor-native moment diagnostics.
+Tensor-native moment diagnostics updated.
+Visualization name shortened to keep paths within Open MPI's limit:
+  relativistic-planar-MITLVlasov_relSigma0.25_J5e+08_serendipity_fullTensorTest_p2_dp2_8x1x11x10_ratio1.5_GraphL2100_transportScale1.6_a6.11_a4.15_slab0
+  -> relativistic-planar-MITLVlasov_relSigma0.25_J5e+08_serendipity_fullTensorTest_p2_dp2_8x1x11x10_ratio1.5_GraphL2100_tran_d0e8cdec_slab0
+Exporting Maxwell solution.
+E(0) at final time is -0.41985 (0.214543 E0); emitted density 0.63387 n0 (space-charge-limited emission).
+SharedScratchStorage avoided 129236 device allocations.
+
+***********************  FieldContainer allocation report ***********************
+43483780 Views/FieldContainers have been allocated.
+Total bytes allocated:                212567367624 (202720 MB)
+Net bytes allocated:                  0 (0 MB)
+Net bytes allocated, high water mark: 468917056 (447.194 MB)
+
+**************************** "Device" allocation report ************************************
+** (These are allocations that really occurred on host, but would be on device for CUDA ) **
+44559571 Views/FieldContainers have been allocated.
+Total bytes allocated:                218029343468 (207929 MB)
+Net bytes allocated:                  5370628648 (5121.83 MB)
+Net bytes allocated, high water mark: 5384964260 (5135.5 MB)
+
+**************************** Total Device allocation report *****************************************
+** ( These are allocations that would be on device for CUDA, some of which were avoided on host  ) **
+** (Note that due to SharedScratchStorage, the actual numbers on CUDA may be substantially lower ) **
+44559571 Views/FieldContainers have been allocated.
+Total bytes allocated:                218029343468 (207929 MB)
+Net bytes allocated:                  5370628648 (5121.83 MB)
+Net bytes allocated, high water mark: 5384964260 (5135.5 MB)
+
+
+************************** Deep Copy Report ******************************
+** (Note: only counts calls to Kokkos::deep_copy() from FieldContainer) **
+device-to-host: 1777814 deep copies, 62162792936 bytes copied.
+host-to-device: 1039218 deep copies, 36234814736 bytes copied.
+
+These are the functions that were called that do not have their own device-path values() implementation:
+SqrtFunction (5754)
+PhysicalSolutionExtrusion (5424)
+MeshSkeletonCharacteristicFunction (660)
+HeavisideFunction (660)
+(missing class name) (660)
+FinalTimeSolutionFunction (32)
+tensor Maxwell rho RHS (6)
+tensor Maxwell Jz (6)
+tensor Maxwell Jx (6)
+	Command being timed: "timeout 7000 ./PlanarMITLRelativisticSpaceTime --xElements=8 --tElements=1 --tWidth=1e-1 --gradedVelocityMesh --velocityCoreWidthFactor=2 --velocityCoreHalfWidthFactor=2 --velocityGrowthRatio=3 --dp=2 --useSerendipityBasis --numTimeSlabs=1 --ratio=1.5 --J=5e8 --minSubsteps=2 --maxSubsteps=2 --fixedPointTol=1e-4 --useGraphTestNorm --L2WeightGraph=1e2 --L2WeightGraphTransportScale=1.6 --L2WeightGraphAccelerationBounds=6.11,4.15 --separableGraphTestNorm --useFullTensorTestBasis --solutionOutputFrequency=0 --outputDir=/workspace/deps/runs/prod --checkMatrixFreeOperator --matrixFreeCheckAfterSolve --noMatrixFreeCheckAssembled --noMatrixFreeOneLevel --matrixFreeQuadratureEnrichment=0 --p=2 --numUniformRefinements=0 --noMatrixFreeTwoLevel --matrixFreeSmootherVariants=sweep:4:20,sweep:4:120,sweep:8:120,es:4:20 --matrixFreeSlowModeDiagnose --matrixFreeWeightedCycleBreaking --matrixFreeCoarseDirect"
+	User time (seconds): 1093.77
+	System time (seconds): 16.56
+	Percent of CPU this job got: 98%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 18:51.11
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 907408
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 0
+	Minor (reclaiming a frame) page faults: 9026987
+	Voluntary context switches: 1128
+	Involuntary context switches: 3420
+	Swaps: 0
+	File system inputs: 0
+	File system outputs: 880
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0

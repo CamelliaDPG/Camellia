@@ -1,0 +1,6 @@
+== L0 p=2 ft-a6.11,4.15: 140386 dofs (35802 Dirichlet), 880 cells | max RSS 2.94187 GB | wall 16:41.12
+  upwind order: 378 cycle breaks, 378 lagged faces, 0.00501956 of the coupling weight lagged (weighted cycle breaking)
+  cell-average beta_k ranges: [-0.987013, 0.988207] [1, 1] [-2.74211, 6.0897] [-4.12064, 4.12562]
+  transport sweep P = R^{-1} W^{-1} R^{-T}: 56 iterations, kappa ~ 66.1752, 20.9639 s (setup 32.528 s)
+  point Jacobi:       178 iterations, kappa ~ 372.406, 61.2794 s (setup 30.5776 s)
+  trace-block Jacobi: 174 iterations, kappa ~ 352.809, 61.1121 s (setup 31.3773 s)

@@ -1,0 +1,161 @@
+Proximal Galerkin positivity enforcement: disabled
+Running relativistic planar MITL problem.
+A_min:              2.78273 [units]
+A_a:                4.17409 [units]
+J:                  5e+08 [A/m^2]
+gap voltage:        1e+06 [V]
+E scaling :         5.10999e+07
+potential scaling : 510999
+spatial scaling :   0.01
+n scaling :         2.82396e+17
+temporal scaling :  3.33564e-11
+velocity scaling :  2.99792e+08
+c scaled:           1
+computational domain width: 1
+physical domain width: 0.01
+initial time division: 0
+v_beam:   5.84552e+07 [m/s] (0.194986 c)
+uMin:     -9.96246 (-0.995 c)
+uMax:     9.96246 (0.995 c)
+uy range: [-9.96246, 9.96246]
+ux vertices (11 elements): -9.96246 -3.77723 -1.09341 -0.198801 0 0.0994007 0.198801 0.298202 0.596404 1.49101 4.17483 9.96246
+uy vertices (10 elements): -9.96246 -3.97603 -1.29221 -0.397603 -0.0994007 0 0.0994007 0.397603 1.29221 3.97603 9.96246
+sigma:    0.0497003
+u0:       0.198801
+v0:       0.194986
+gamma0:   1.01957
+n0:       185.422
+omega_p:  2.99792e+10
+Physical mesh has 8 elements.
+*******************************************************************
+*                     Starting Time Slab 0                        *
+*******************************************************************
+numVlasovDofs = 37146; setting useGeometricMultigrid to true.
+
+
+Solving substep 1 of up to 2 (with early stop when f update is below 0.0001)
+
+*******************************************************
+***** Belos Iterative Solver:  Pseudo Block CG 
+***** Maximum Iterations: 10000
+***** Block Size: 1
+***** Residual Test: 
+*****   Test 1 : Belos::StatusTestGenResNorm<>: (2-Norm Imp Res Vec) / (2-Norm RHS ), tol = 1e-09
+*******************************************************
+Iter     0, [ 1] :    9.958864e-01
+Iter    27, [ 1] :    8.704806e-10
+Condition number estimate: 15.1352
+space-charge-limited emission: substep 1, E(0) = 1.14828 (-0.586768 E0), n_emit = 1 n0 -> 0.5 n0, dE(0)/dn = 0 per n0
+
+
+Solving substep 2 of up to 2 (with early stop when f update is below 0.0001)
+
+*******************************************************
+***** Belos Iterative Solver:  Pseudo Block CG 
+***** Maximum Iterations: 10000
+***** Block Size: 1
+***** Residual Test: 
+*****   Test 1 : Belos::StatusTestGenResNorm<>: (2-Norm Imp Res Vec) / (2-Norm RHS ), tol = 1e-09
+*******************************************************
+Iter     0, [ 1] :    9.625531e-01
+Iter    28, [ 1] :    5.463094e-10
+Condition number estimate: 14.3677
+space-charge-limited emission: substep 2, E(0) = -0.41985 (0.214543 E0), n_emit = 0.5 n0 -> 0.63387 n0, dE(0)/dn = 3.13625 per n0
+Substep 2, relative L^2 norm of difference in f: 0.933533
+checkMatrixFreeOperator: cell 0 trial dofs 61 (f: 1 x 5 (degree 1) \widehat{t}_n: 8 x 7 (degree 2) ), test dofs 625
+  upwind order: 375 cycle breaks, 375 lagged faces, 0.00489624 of the coupling weight lagged (weighted cycle breaking)
+  strongly connected components of the face graph: 1; sizes (size x count): 880x1
+checkMatrixFreeOperator: element Schwarz, one level (setup 4.1e-08 s; upwind order 0.729352 s, 375 cycle breaks lagging 375 faces):
+  cell-average beta_k ranges: [-0.987013, 0.988207] [1, 1] [-2.73185, 6.09111] [-4.1207, 4.12568]
+  characteristic faces (|beta . n| <= 1e-08 max |beta|): 0 flux dofs; 224 cycle breaks lagging 224 faces without them
+  mixed-sign faces (tolerance 0): 146 merged; largest block 11 cells
+  transport sweep P = R^{-1} W^{-1} R^{-T}: 43 iterations, kappa ~ 42.7752 (lambda in [0.526667, 22.5283]), 16.9538 s (setup 11.5918 s)
+  block sweep over the strongly connected components (no lagging): skipped (largest component 880 cells)
+  block sweep, cells merged across mixed-sign faces: skipped (largest block 11 cells)
+  top eigenvector of P S (Rayleigh quotient 22.528290): |x|^2 by dof class: field 3.14194e-12 t-face 0.00026974 ux-face 0.995981 uy-face 0.00374475 x-face 4.98139e-06
+  cells with the largest |x|^2 (cell centroid x, t, u_x, u_y: weight):
+    0.0117188 0.05 -2.43532 -6.96924: 0.717157; widths 0.0078125 0.1 2.68382 5.98643; beta ranges [-0.640949, -0.124302] [1, 1] [4.28785, 6.0939] [-2.67914, -0.511638]
+    0.0117188 0.05 -0.646104 -6.96924: 0.442928; widths 0.0078125 0.1 0.894606 5.98643; beta ranges [-0.23379, -0.0247293] [1, 1] [5.1081, 6.12488] [-0.977235, -0.101788]
+    0.0117188 0.05 -6.86984 -6.96924: 0.284875; widths 0.0078125 0.1 6.18523 5.98643; beta ranges [-0.911208, -0.385576] [1, 1] [2.86281, 5.80465] [-3.80882, -1.58707]
+    0.00390625 0.05 -2.43532 -6.96924: 0.256558; widths 0.0078125 0.1 2.68382 5.98643; beta ranges [-0.640949, -0.124302] [1, 1] [3.58723, 6.09112] [-2.67861, -0.510179]
+    0.00390625 0.05 -0.646104 -6.96924: 0.160279; widths 0.0078125 0.1 0.894606 5.98643; beta ranges [-0.23379, -0.0247293] [1, 1] [4.40514, 6.12208] [-0.977039, -0.101498]
+    0.00390625 0.05 -6.86984 -6.96924: 0.103092; widths 0.0078125 0.1 6.18523 5.98643; beta ranges [-0.911208, -0.385576] [1, 1] [2.16625, 5.80192] [-3.80805, -1.58254]
+    0.0117188 0.05 -0.0994007 -6.96924: 0.0116515; widths 0.0078125 0.1 0.198801 5.98643; beta ranges [-0.0432905, -0.000958147] [1, 1] [5.21539, 6.12615] [-0.180953, -0.00394382]
+    0.00390625 0.05 -0.0994007 -6.96924: 0.00829734; widths 0.0078125 0.1 0.198801 5.98643; beta ranges [-0.0432905, -0.000958147] [1, 1] [4.51212, 6.12335] [-0.180917, -0.00393257]
+    0.00390625 0.05 0.0497003 -6.96924: 0.00259854; widths 0.0078125 0.1 0.0994007 5.98643; beta ranges [0.000479074, 0.0216605] [1, 1] [4.51493, 6.12336] [0.00196629, 0.0905219]
+    0.0117188 0.05 0.0497003 -6.96924: 0.00210562; widths 0.0078125 0.1 0.0994007 5.98643; beta ranges [0.000479074, 0.0216605] [1, 1] [5.21821, 6.12615] [0.00197191, 0.0905401]
+    0.00390625 0.05 0.149101 -6.96924: 0.00157423; widths 0.0078125 0.1 0.0994007 5.98643; beta ranges [0.0106911, 0.0443538] [1, 1] [4.51193, 6.12312] [0.0438799, 0.18536]
+    0.0117188 0.05 0.149101 -6.96924: 0.00130605; widths 0.0078125 0.1 0.0994007 5.98643; beta ranges [0.0106911, 0.0443538] [1, 1] [5.2152, 6.12591] [0.0440053, 0.185397]
+checkMatrixFreeOperator: 37146 dofs (9282 Dirichlet), 880 cells; PCG to relative residual 1e-10 (right-hand side 30.766 s):
+Time slab 0, memory HWM: 0.888737 GB
+Time slab 0, f min: -2163.49
+Time slab 0, f max: 4820.5
+Updating tensor-native moment diagnostics.
+Tensor-native moment diagnostics updated.
+Visualization name shortened to keep paths within Open MPI's limit:
+  relativistic-planar-MITLVlasov_relSigma0.25_J5e+08_serendipity_fullTensorTest_p2_dp2_8x1x11x10_ratio1.5_GraphL2100_transportScale1.6_a6.11_a4.15_slab0
+  -> relativistic-planar-MITLVlasov_relSigma0.25_J5e+08_serendipity_fullTensorTest_p2_dp2_8x1x11x10_ratio1.5_GraphL2100_tran_d0e8cdec_slab0
+Exporting Maxwell solution.
+E(0) at final time is -0.41985 (0.214543 E0); emitted density 0.63387 n0 (space-charge-limited emission).
+SharedScratchStorage avoided 129236 device allocations.
+
+***********************  FieldContainer allocation report ***********************
+17407198 Views/FieldContainers have been allocated.
+Total bytes allocated:                204159199224 (194701 MB)
+Net bytes allocated:                  0 (0 MB)
+Net bytes allocated, high water mark: 468917056 (447.194 MB)
+
+**************************** "Device" allocation report ************************************
+** (These are allocations that really occurred on host, but would be on device for CUDA ) **
+18420921 Views/FieldContainers have been allocated.
+Total bytes allocated:                209592094844 (199883 MB)
+Net bytes allocated:                  5343752728 (5096.2 MB)
+Net bytes allocated, high water mark: 5358088340 (5109.87 MB)
+
+**************************** Total Device allocation report *****************************************
+** ( These are allocations that would be on device for CUDA, some of which were avoided on host  ) **
+** (Note that due to SharedScratchStorage, the actual numbers on CUDA may be substantially lower ) **
+18420921 Views/FieldContainers have been allocated.
+Total bytes allocated:                209592094844 (199883 MB)
+Net bytes allocated:                  5343752728 (5096.2 MB)
+Net bytes allocated, high water mark: 5358088340 (5109.87 MB)
+
+
+************************** Deep Copy Report ******************************
+** (Note: only counts calls to Kokkos::deep_copy() from FieldContainer) **
+device-to-host: 1671658 deep copies, 62134054440 bytes copied.
+host-to-device: 975566 deep copies, 36223781504 bytes copied.
+
+These are the functions that were called that do not have their own device-path values() implementation:
+SqrtFunction (5754)
+PhysicalSolutionExtrusion (5424)
+MeshSkeletonCharacteristicFunction (660)
+HeavisideFunction (660)
+(missing class name) (660)
+FinalTimeSolutionFunction (32)
+tensor Maxwell rho RHS (6)
+tensor Maxwell Jz (6)
+tensor Maxwell Jx (6)
+	Command being timed: "timeout 7000 ./PlanarMITLRelativisticSpaceTime --xElements=8 --tElements=1 --tWidth=1e-1 --gradedVelocityMesh --velocityCoreWidthFactor=2 --velocityCoreHalfWidthFactor=2 --velocityGrowthRatio=3 --dp=2 --useSerendipityBasis --numTimeSlabs=1 --ratio=1.5 --J=5e8 --minSubsteps=2 --maxSubsteps=2 --fixedPointTol=1e-4 --useGraphTestNorm --L2WeightGraph=1e2 --L2WeightGraphTransportScale=1.6 --L2WeightGraphAccelerationBounds=6.11,4.15 --separableGraphTestNorm --useFullTensorTestBasis --solutionOutputFrequency=0 --outputDir=/workspace/deps/runs/prod --checkMatrixFreeOperator --matrixFreeCheckAfterSolve --noMatrixFreeCheckAssembled --noMatrixFreeOneLevel --matrixFreeQuadratureEnrichment=0 --p=2 --numUniformRefinements=0 --noMatrixFreeTwoLevel --matrixFreeMultiplicativeSchwarz --matrixFreeSweepOnly --matrixFreeWeightedCycleBreaking --matrixFreeSweepDiagnose --matrixFreeSweepDiagnoseVariant=0 --matrixFreeMaxSweepBlockCells=0 --matrixFreeMixedFaceTolerance=0"
+	User time (seconds): 340.36
+	System time (seconds): 18.38
+	Percent of CPU this job got: 77%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 7:43.10
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 931908
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 0
+	Minor (reclaiming a frame) page faults: 8976730
+	Voluntary context switches: 1164
+	Involuntary context switches: 24330
+	Swaps: 0
+	File system inputs: 24
+	File system outputs: 832
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0

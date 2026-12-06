@@ -1,0 +1,62 @@
+Catchpoint 1 (throw)
+[Thread debugging using libthread_db enabled]
+Using host libthread_db library "/lib/x86_64-linux-gnu/libthread_db.so.1".
+[Detaching after fork from child process 5328]
+[New Thread 0x7fffef1d46c0 (LWP 5331)]
+[New Thread 0x7fffee5ff6c0 (LWP 5332)]
+Proximal Galerkin positivity enforcement: disabled
+Running relativistic planar MITL problem.
+A_min:              2.78273 [units]
+A_a:                2.97752 [units]
+J:                  1e+10 [A/m^2]
+gap voltage:        1e+06 [V]
+E scaling :         5.10999e+07
+potential scaling : 510999
+spatial scaling :   0.01
+n scaling :         2.82396e+17
+temporal scaling :  3.33564e-11
+velocity scaling :  2.99792e+08
+c scaled:           1
+computational domain width: 1
+physical domain width: 0.01
+initial time division: 0
+v_beam:   5.84552e+07 [m/s] (0.194986 c)
+uMin:     -9.96246 (-0.995 c)
+uMax:     9.96246 (0.995 c)
+uy range: [-9.96246, 9.96246]
+ux vertices (4 elements): -9.96246 -4.98123 0 4.98123 9.96246
+uy vertices (4 elements): -9.96246 -4.98123 0 4.98123 9.96246
+sigma:    0.0497003
+u0:       0.198801
+v0:       0.194986
+gamma0:   1.01957
+n0:       3708.44
+omega_p:  2.99792e+10
+Physical mesh has 4 elements.
+*******************************************************************
+*                     Starting Time Slab 0                        *
+*******************************************************************
+numVlasovDofs = 2896; setting useGeometricMultigrid to false.
+
+
+Solving substep 1 of up to 2 (with early stop when f update is below 1e-08)
+space-charge-limited emission: substep 1, E(0) = -1.95695 (1 E0), n_emit = 1 n0 -> 2 n0, dE(0)/dn = 0 per n0
+
+
+Solving substep 2 of up to 2 (with early stop when f update is below 1e-08)
+space-charge-limited emission: substep 2, E(0) = -1.95695 (1 E0), n_emit = 2 n0 -> 4 n0, dE(0)/dn = 1.56724e-08 per n0
+Substep 2, relative L^2 norm of difference in f: 0.5
+
+Thread 1 "PlanarMITLRelat" hit Catchpoint 1 (exception thrown), 0x00007ffff3ebb35a in __cxa_throw () from /lib/x86_64-linux-gnu/libstdc++.so.6
+#0  0x00007ffff3ebb35a in __cxa_throw () from /lib/x86_64-linux-gnu/libstdc++.so.6
+#1  0x00007ffff3ea92d2 in std::__throw_length_error(char const*) () from /lib/x86_64-linux-gnu/libstdc++.so.6
+#2  0x00005555567fd237 in Camellia::PhysicalSolutionExtrusion::values(Intrepid2::Data<double, Kokkos::Device<Kokkos::Serial, Kokkos::HostSpace> >&, Teuchos::RCP<Camellia::BasisCache>) ()
+#3  0x000055555602f94f in Camellia::TFunction<double>::values(Kokkos::DynRankView<double, Kokkos::LayoutRight, Kokkos::Device<Kokkos::Serial, Kokkos::HostSpace> >&, Camellia::ValueModificationType, Teuchos::RCP<Camellia::BasisCache>) ()
+#4  0x00005555563b4b68 in Camellia::SumFunction<double>::values(Kokkos::DynRankView<double, Kokkos::LayoutRight, Kokkos::Device<Kokkos::Serial, Kokkos::HostSpace> >&, Camellia::ValueModificationType, Teuchos::RCP<Camellia::BasisCache>) ()
+#5  0x000055555605d86d in Camellia::TFunction<double>::values(Camellia::FieldContainer<double, 0>&, Teuchos::RCP<Camellia::BasisCache>) ()
+#6  0x0000555556674deb in Camellia::BoxCellDPGOperator::cellData(int, Camellia::BoxCellDPGOperator::TypeData const&) ()
+#7  0x0000555556675376 in Camellia::BoxCellDPGOperator::applyB(int, double const*, double*) ()
+#8  0x0000555556679a1e in Camellia::BoxCellDPGOperator::applySchur(int, double const*, double*) ()
+#9  0x00005555566ab4d4 in void Camellia::MatrixFreeDPGOperator::assemble<Camellia::MatrixFreeDPGOperator::applyUnconstrained(Tpetra::MultiVector<double, int, long long, Tpetra::KokkosCompat::KokkosDeviceWrapperNode<Kokkos::Serial, Kokkos::HostSpace> > const&, Tpetra::MultiVector<double, int, long long, Tpetra::KokkosCompat::KokkosDeviceWrapperNode<Kokkos::Serial, Kokkos::HostSpace> >&) const::{lambda(int, double const*, double*)#1}>(Tpetra::MultiVector<double, int, long long, Tpetra::KokkosCompat::KokkosDeviceWrapperNode<Kokkos::Serial, Kokkos::HostSpace> > const*, Tpetra::MultiVector<double, int, long long, Tpetra::KokkosCompat::KokkosDeviceWrapperNode<Kokkos::Serial, Kokkos::HostSpace> >&, Camellia::MatrixFreeDPGOperator::applyUnconstrained(Tpetra::MultiVector<double, int, long long, Tpetra::KokkosCompat::KokkosDeviceWrapperNode<Kokkos::Serial, Kokkos::HostSpace> > const&, Tpetra::MultiVector<double, int, long long, Tpetra::KokkosCompat::KokkosDeviceWrapperNode<Kokkos::Serial, Kokkos::HostSpace> >&) const::{lambda(int, double const*, double*)#1}) const ()
+#10 0x0000555555793ac8 in checkMatrixFreeVlasovOperator(Teuchos::RCP<Camellia::VlasovSpaceTimeFormulation>, int, int) ()
+#11 0x000055555576e82e in main ()

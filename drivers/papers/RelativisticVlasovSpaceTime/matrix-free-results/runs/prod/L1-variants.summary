@@ -1,0 +1,14 @@
+== L1 p=2 variants: 529488 dofs (74256 Dirichlet), 14080 cells | max RSS 8.18156 GB | wall 4:19:19
+  slowest error mode of variant sweep:4:20: reduction per V-cycle ~ 0.52757
+  slowest error mode (sweep:4:20): |x|^2 by dof class: field 5.05901e-11 t-face 0.4769 ux-face 0.216429 uy-face 0.286827 x-face 0.0198436
+  slowest error mode of variant sweep:4:120: reduction per V-cycle ~ 0.579648
+  multigrid variant sweep:4:20 (lambda_max 20.2671, Chebyshev interval [1.01335, 20.2671], 2 coarse level(s)): 10 iterations, kappa ~ 1.96645 (lambda in [0.508531, 1]), 637.381 s (setup 783.753 s)
+  slowest error mode of variant sweep:4:20: reduction per V-cycle ~ 0.52757
+  slowest error mode (sweep:4:20): |x|^2 by dof class: field 5.05901e-11 t-face 0.4769 ux-face 0.216429 uy-face 0.286827 x-face 0.0198436
+  multigrid variant sweep:4:120 (lambda_max 20.2671, Chebyshev interval [0.168892, 20.2671], 2 coarse level(s)): 13 iterations, kappa ~ 2.41596 (lambda in [0.413914, 0.999997]), 831.632 s (setup 552.664 s)
+  slowest error mode of variant sweep:4:120: reduction per V-cycle ~ 0.579648
+  slowest error mode (sweep:4:120): |x|^2 by dof class: field 1.04693e-16 t-face 0.0121768 ux-face 0.740215 uy-face 0.247236 x-face 0.000373188
+  multigrid variant sweep:8:120 (lambda_max 20.2671, Chebyshev interval [0.168892, 20.2671], 2 coarse level(s)): 8 iterations, kappa ~ 1.23322 (lambda in [0.810887, 1]), 883.848 s (setup 560.811 s)
+  slowest error mode of variant sweep:8:120: reduction per V-cycle ~ 0.188301
+  slowest error mode (sweep:8:120): |x|^2 by dof class: field 4.75046e-15 t-face 0.115009 ux-face 0.72098 uy-face 0.162905 x-face 0.00110599
+done

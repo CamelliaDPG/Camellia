@@ -1,0 +1,5 @@
+== L0 p=2 interval-percell: 37146 dofs (9282 Dirichlet), 880 cells | max RSS 0.920348 GB | wall 21:55.69
+  slowest error mode of variant sweep:4:46: reduction per V-cycle ~ 0.511716
+  slowest error mode (sweep:4:46): |x|^2 by dof class: field 7.65865e-11 t-face 0.337273 ux-face 0.234998 uy-face 0.421417 x-face 0.00631272
+  slowest error mode of variant sweep:6:46: reduction per V-cycle ~ 0.321371
+done

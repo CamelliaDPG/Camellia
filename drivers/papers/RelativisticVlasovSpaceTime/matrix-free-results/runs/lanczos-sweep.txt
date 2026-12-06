@@ -1,0 +1,7 @@
+n=4   two-level (Chebyshev degree 2, eigenvalue ratio 20, trace-block diagonal, lambda_max 2.75741; Galerkin coarse, 1536 coarse dofs): 18 iterations, kappa ~ 3.8551 (lambda in [0.259397, 1]), 3.1201 s
+n=4   two-level (Chebyshev degree 3, eigenvalue ratio 20, trace-block diagonal, lambda_max 2.75741; Galerkin coarse, 1536 coarse dofs): 14 iterations, kappa ~ 2.67233 (lambda in [0.374201, 0.999988]), 3.17033 s
+n=4   two-level (Chebyshev degree 4, eigenvalue ratio 20, trace-block diagonal, lambda_max 2.75741; Galerkin coarse, 1536 coarse dofs): 12 iterations, kappa ~ 2.23524 (lambda in [0.447164, 0.999516]), 3.27871 s
+n=8   two-level (Chebyshev degree 2, eigenvalue ratio 20, trace-block diagonal, lambda_max 2.81382; Galerkin coarse, 11520 coarse dofs): 33 iterations, kappa ~ 16.8337 (lambda in [0.0594046, 1]), 47.0682 s
+n=8   two-level (Chebyshev degree 3, eigenvalue ratio 20, trace-block diagonal, lambda_max 2.81382; Galerkin coarse, 11520 coarse dofs): 25 iterations, kappa ~ 10.8732 (lambda in [0.0919696, 1]), 44.0883 s
+n=8   two-level (Chebyshev degree 4, eigenvalue ratio 20, trace-block diagonal, lambda_max 2.81382; Galerkin coarse, 11520 coarse dofs): 22 iterations, kappa ~ 8.73983 (lambda in [0.114417, 0.999989]), 46.9646 s
+done

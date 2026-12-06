@@ -1,0 +1,159 @@
+Proximal Galerkin positivity enforcement: disabled
+Running relativistic planar MITL problem.
+A_min:              2.78273 [units]
+A_a:                2.97752 [units]
+J:                  1e+10 [A/m^2]
+gap voltage:        1e+06 [V]
+E scaling :         5.10999e+07
+potential scaling : 510999
+spatial scaling :   0.01
+n scaling :         2.82396e+17
+temporal scaling :  3.33564e-11
+velocity scaling :  2.99792e+08
+c scaled:           1
+computational domain width: 1
+physical domain width: 0.01
+initial time division: 0
+v_beam:   5.84552e+07 [m/s] (0.194986 c)
+uMin:     -9.96246 (-0.995 c)
+uMax:     9.96246 (0.995 c)
+uy range: [-9.96246, 9.96246]
+ux vertices (2 elements): -9.96246 0 9.96246
+uy vertices (2 elements): -9.96246 0 9.96246
+sigma:    0.0497003
+u0:       0.198801
+v0:       0.194986
+gamma0:   1.01957
+n0:       3708.44
+omega_p:  2.99792e+10
+Physical mesh has 8 elements.
+*******************************************************************
+*                     Starting Time Slab 0                        *
+*******************************************************************
+numVlasovDofs = 5344; setting useGeometricMultigrid to true.
+
+
+Solving substep 1 of up to 1 (with early stop when f update is below 1e-08)
+Note: using tensor-product polynomial orders in GMGOperator.  This is supported so long as no anisotropic refinements are done in the polynomial order.  A small upgrade to GMGOperator's lookup tables would be required to support anisotropic p-refinements.
+
+*******************************************************
+***** Belos Iterative Solver:  Pseudo Block CG 
+***** Maximum Iterations: 10000
+***** Block Size: 1
+***** Residual Test: 
+*****   Test 1 : Belos::StatusTestGenResNorm<>: (2-Norm Imp Res Vec) / (2-Norm RHS ), tol = 1e-09
+*******************************************************
+Iter     0, [ 1] :    6.850614e-01
+Iter    47, [ 1] :    7.716713e-10
+Condition number estimate: 26.181
+space-charge-limited emission: substep 1, E(0) = -1.95695 (1 E0), n_emit = 1 n0 -> 2 n0, dE(0)/dn = 0 per n0
+Time slab 0, memory HWM: 0.600643 GB
+Time slab 0, f min: -3.39825e-09
+Time slab 0, f max: 5.31046e-09
+Updating tensor-native moment diagnostics.
+Tensor-native moment diagnostics updated.
+Visualization name shortened to keep paths within Open MPI's limit:
+  relativistic-planar-MITLVlasov_relSigma0.25_J1e+10_serendipity_fullTensorTest_p2_dp2_2x1x2x2_ratio1.07_GraphL2100_transportScale1.6_a1.8_a0.65_slab0
+  -> relativistic-planar-MITLVlasov_relSigma0.25_J1e+10_serendipity_fullTensorTest_p2_dp2_2x1x2x2_ratio1.07_GraphL2100_tr_dc81608e_slab0
+Exporting Maxwell solution.
+E(0) at final time is -1.95695 (1 E0); emitted density 2 n0 (space-charge-limited emission).
+===============================================================================================
+
+                             TimeMonitor results over 1 processor
+
+Timer Name                                                          Global time (num calls)    
+-----------------------------------------------------------------------------------------------
+BF::factoredCholeskySolve                                           0.002486 (16)              
+BF::localStiffnessMatrixAndRHS                                      3.562 (6)                  
+BasisSumFunction values()                                           0.1161 (688)               
+Belos: Operation Op*x                                               0.01383 (48)               
+Belos: Operation Prec*x                                             0.4328 (48)                
+Belos: PseudoBlockCGSolMgr total solve time                         0.4479 (1)                 
+ConstantScalarFunction values()                                     0.002435 (894)             
+Function::values() - host path                                      0.5477 (1048)              
+GDAMinimumRule::distributeCellGlobalDofs                            2.546e-05 (11)             
+GDAMinimumRule::distributeGlobalDofOwnership                        6.678e-05 (11)             
+-----------------------------------------------------------------------------------------------
+GDAMinimumRule::distributeSubcellDofIndices                         4.608e-05 (22)             
+GDAMinimumRule::getBasisMap                                         0.003089 (524)             
+GDAMinimumRule::getBasisMap - trace variable variant                2.579 (3760)               
+GDAMinimumRule::getCellConstraints                                  0.01751 (1.363e+04)        
+GDAMinimumRule::getDofMapper                                        2.875 (2.388e+04)          
+GDAMinimumRule::getFittableGlobalDofIndices                         0.2466 (7376)              
+GDAMinimumRule::getGlobalDofIndices                                 0.008656 (1.593e+04)       
+GDAMinimumRule::getOwnedGlobalDofIndices                            0.003258 (2432)            
+GDAMinimumRule::interpretGlobalCoefficients(Tpetra)                 0.06811 (1.218e+04)        
+GDAMinimumRule::interpretLocalBasisCoefficients                     1.2 (1.037e+04)            
+-----------------------------------------------------------------------------------------------
+GDAMinimumRule::interpretLocalData                                  0.04659 (288)              
+GDAMinimumRule::rebuildLookups()                                    0.01751 (11)               
+Ifpack2::Amesos2Wrapper::apply                                      0.2398 (2.458e+04)         
+Ifpack2::Amesos2Wrapper::initialize                                 0.01977 (256)              
+Ifpack2::Details::Amesos2Wrapper::compute                           0.04671 (256)              
+LinearTerm integrate one term                                       15.7 (630)                 
+LinearTerm integrate two terms                                      6.624 (4756)               
+LinearTerm integrate two terms, one evaluated at var=fxn            0.3838 (500)               
+LinearTerm::evaluate() - map argument                               0.002482 (1150)            
+MonomialFunction values()                                           0.009112 (428)             
+-----------------------------------------------------------------------------------------------
+ProductFunction values()                                            1.252 (2658)               
+Projector<Scalar>::projectFunctionOntoBasis                         0.6514 (500)               
+Projector<Scalar>::projectFunctionOntoBasis - default IP            0.2593 (36)                
+Projector<Scalar>::projectFunctionOntoBasisInterpolating            0.4975 (464)               
+QuotientFunction values()                                           0.04845 (432)              
+SideParityFunction values()                                         0.02095 (2048)             
+SimpleSolutionFunction values()                                     2.036 (3326)               
+SimpleSolutionFunction values() - host path                         0.864 (370)                
+Solution::importSolution                                            0.005864 (3)               
+Solution::imposeBCs                                                 0.6505 (3)                 
+-----------------------------------------------------------------------------------------------
+Solution::populateStiffnessAndLoad                                  4.346 (3)                  
+Solution::solutionValues                                            2.018 (3326)               
+Solution::solutionValues - flux or trace coefficients               0.02839 (2128)             
+Solution::solutionValues - host path                                0.2507 (448)               
+Solution::solutionValues - look up field coefficients from cache    0.001124 (674)             
+Solution::solutionValues - set up new coefficients cache            0.01547 (524)              
+Solution::solveWithPrepopulatedStiffnessAndLoad                     3.391 (51)                 
+SumFunction values()                                                0.5138 (396)               
+TFunction<Scalar> values(Data,BasisCachePtr)                        0.4021 (632)               
+UnitNormalFunction values()                                         0.0001431 (60)             
+===============================================================================================
+SharedScratchStorage avoided 11884 device allocations.
+
+***********************  FieldContainer allocation report ***********************
+1472439 Views/FieldContainers have been allocated.
+Total bytes allocated:                23621879528 (22527.6 MB)
+Net bytes allocated:                  0 (0 MB)
+Net bytes allocated, high water mark: 467647608 (445.984 MB)
+
+**************************** "Device" allocation report ************************************
+** (These are allocations that really occurred on host, but would be on device for CUDA ) **
+1584407 Views/FieldContainers have been allocated.
+Total bytes allocated:                24191633820 (23070.9 MB)
+Net bytes allocated:                  561668976 (535.649 MB)
+Net bytes allocated, high water mark: 562360796 (536.309 MB)
+
+**************************** Total Device allocation report *****************************************
+** ( These are allocations that would be on device for CUDA, some of which were avoided on host  ) **
+** (Note that due to SharedScratchStorage, the actual numbers on CUDA may be substantially lower ) **
+1584407 Views/FieldContainers have been allocated.
+Total bytes allocated:                24191633820 (23070.9 MB)
+Net bytes allocated:                  561668976 (535.649 MB)
+Net bytes allocated, high water mark: 562360796 (536.309 MB)
+
+
+************************** Deep Copy Report ******************************
+** (Note: only counts calls to Kokkos::deep_copy() from FieldContainer) **
+device-to-host: 166777 deep copies, 8348599304 bytes copied.
+host-to-device: 118778 deep copies, 5182974528 bytes copied.
+
+These are the functions that were called that do not have their own device-path values() implementation:
+SqrtFunction (428)
+PhysicalSolutionExtrusion (396)
+MeshSkeletonCharacteristicFunction (64)
+HeavisideFunction (64)
+(missing class name) (64)
+FinalTimeSolutionFunction (32)
+tensor Maxwell rho RHS (4)
+tensor Maxwell Jz (4)
+tensor Maxwell Jx (4)

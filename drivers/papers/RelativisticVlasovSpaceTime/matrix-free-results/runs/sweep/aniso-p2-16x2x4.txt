@@ -1,0 +1,81 @@
+Proximal Galerkin positivity enforcement: disabled
+Running relativistic planar MITL problem.
+A_min:              2.78273 [units]
+A_a:                2.97752 [units]
+J:                  1e+10 [A/m^2]
+gap voltage:        1e+06 [V]
+E scaling :         5.10999e+07
+potential scaling : 510999
+spatial scaling :   0.01
+n scaling :         2.82396e+17
+temporal scaling :  3.33564e-11
+velocity scaling :  2.99792e+08
+c scaled:           1
+computational domain width: 1
+physical domain width: 0.01
+initial time division: 0
+v_beam:   5.84552e+07 [m/s] (0.194986 c)
+uMin:     -9.96246 (-0.995 c)
+uMax:     9.96246 (0.995 c)
+uy range: [-9.96246, 9.96246]
+ux vertices (4 elements): -9.96246 -4.98123 0 4.98123 9.96246
+uy vertices (4 elements): -9.96246 -4.98123 0 4.98123 9.96246
+sigma:    0.0497003
+u0:       0.198801
+v0:       0.194986
+gamma0:   1.01957
+n0:       3708.44
+omega_p:  2.99792e+10
+Physical mesh has 32 elements.
+*******************************************************************
+*                     Starting Time Slab 0                        *
+*******************************************************************
+numVlasovDofs = 20704; setting useGeometricMultigrid to true.
+checkMatrixFreeOperator: element Schwarz, one level (setup 9.56148 s; upwind order 0.365731 s, 0 cycle breaks lagging 0 faces):
+  cell-average beta_k ranges: [-0.924719, 0.924719] [1, 1] [-0, -0] [-0, -0]
+  element blocks, additive: 113 iterations, kappa ~ 682.788 (lambda in [0.00450589, 3.07657]), 20.0074 s
+  element blocks, multiplicative, cell-ID order: 46 iterations, kappa ~ 80.6209 (lambda in [0.0124037, 1]), 9.42019 s
+  element blocks, multiplicative, random order: 56 iterations, kappa ~ 94.6966 (lambda in [0.01056, 1]), 10.9187 s
+  element blocks, multiplicative, upwind order: 45 iterations, kappa ~ 80.6205 (lambda in [0.0124038, 1]), 8.36796 s
+  owner blocks (fields + outflow fluxes, non-overlapping; setup 9.16166 s):
+  owner blocks, additive: 200 iterations, kappa ~ 1705.57 (lambda in [0.00140699, 2.39971]), 34.5309 s
+  owner blocks, multiplicative, cell-ID order: 85 iterations, kappa ~ 265.764 (lambda in [0.00376274, 1]), 15.4018 s
+  owner blocks, multiplicative, random order: 105 iterations, kappa ~ 363.766 (lambda in [0.00274902, 1]), 19.4944 s
+  owner blocks, multiplicative, upwind order: 85 iterations, kappa ~ 265.767 (lambda in [0.00376269, 1]), 15.7173 s
+  transport sweep P = R^{-1} W^{-1} R^{-T}: 236 iterations, kappa ~ 6035.91 (lambda in [1, 6035.91]), 41.3835 s (setup 4.45565 s)
+checkMatrixFreeOperator: 20704 dofs (5600 Dirichlet), 512 cells; PCG to relative residual 1e-10 (right-hand side 13.145 s):
+SharedScratchStorage avoided 28016 device allocations.
+
+***********************  FieldContainer allocation report ***********************
+8212327 Views/FieldContainers have been allocated.
+Total bytes allocated:                5186932192 (4946.64 MB)
+Net bytes allocated:                  0 (0 MB)
+Net bytes allocated, high water mark: 975792 (0.930588 MB)
+
+**************************** "Device" allocation report ************************************
+** (These are allocations that really occurred on host, but would be on device for CUDA ) **
+8437320 Views/FieldContainers have been allocated.
+Total bytes allocated:                5883513004 (5610.96 MB)
+Net bytes allocated:                  689681192 (657.731 MB)
+Net bytes allocated, high water mark: 690098220 (658.129 MB)
+
+**************************** Total Device allocation report *****************************************
+** ( These are allocations that would be on device for CUDA, some of which were avoided on host  ) **
+** (Note that due to SharedScratchStorage, the actual numbers on CUDA may be substantially lower ) **
+8437320 Views/FieldContainers have been allocated.
+Total bytes allocated:                5883513004 (5610.96 MB)
+Net bytes allocated:                  689681192 (657.731 MB)
+Net bytes allocated, high water mark: 690098220 (658.129 MB)
+
+
+************************** Deep Copy Report ******************************
+** (Note: only counts calls to Kokkos::deep_copy() from FieldContainer) **
+device-to-host: 360557 deep copies, 982701232 bytes copied.
+host-to-device: 165173 deep copies, 150543288 bytes copied.
+
+These are the functions that were called that do not have their own device-path values() implementation:
+SqrtFunction (1568)
+PhysicalSolutionExtrusion (1536)
+MeshSkeletonCharacteristicFunction (64)
+HeavisideFunction (64)
+(missing class name) (64)

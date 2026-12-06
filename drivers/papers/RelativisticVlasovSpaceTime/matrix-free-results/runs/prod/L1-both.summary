@@ -1,0 +1,6 @@
+== L1 p=2 both: 529488 dofs (74256 Dirichlet), 14080 cells | max RSS 10.0788 GB | wall 2:40:56
+Chebyshev degree 4, transport sweep diagonal, lambda_max 57.2669; 276416 coarse dofs, 2 coarse level(s) by GMG): 42 iterations, kappa ~ 19.1574, 2404.35 s (setup 755.297 s)
+  two-level, other smoother (Chebyshev degree 4, element Schwarz diagonal, lambda_max 4.43394; 2 coarse level(s)): 20 iterations, kappa ~ 4.73507, 1286.43 s (setup 585.787 s)
+  two-level (Chebyshev degree 4, eigenvalue ratio 20, transport sweep diagonal, lambda_max 57.2669; Galerkin coarse, 276416 coarse dofs, 2 coarse level(s) by GMG): 42 iterations, kappa ~ 19.1574 (lambda in [0.0521993, 1]), 2404.35 s (setup 755.297 s: prolongation 273.591 coarse operator 81.8032 coarse GMG hierarchy 175.363 smoother diagonal 135.576 lambda_max 88.6135)
+  two-level, other smoother (Chebyshev degree 4, element Schwarz diagonal, lambda_max 4.43394; 2 coarse level(s)): 20 iterations, kappa ~ 4.73507 (lambda in [0.21119, 1]), 1286.43 s (setup 585.787 s)
+done

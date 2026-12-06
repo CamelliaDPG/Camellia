@@ -1,0 +1,6 @@
+== L1 p=2 jacobi-a2: 529488 dofs (74256 Dirichlet), 14080 cells | max RSS 8.22935 GB | wall 2:02:33
+  point Jacobi:       245 iterations, kappa ~ 703.049, 1198.82 s (setup 147.635 s)
+  trace-block Jacobi: 243 iterations, kappa ~ 694.093, 1186.02 s (setup 118.842 s)
+  point Jacobi:       245 iterations, kappa ~ 703.049 (lambda in [0.00517823, 3.64055]), 1198.82 s (setup 147.635 s)
+  trace-block Jacobi: 243 iterations, kappa ~ 694.093 (lambda in [0.00518137, 3.59636]), 1186.02 s (setup 118.842 s)
+done

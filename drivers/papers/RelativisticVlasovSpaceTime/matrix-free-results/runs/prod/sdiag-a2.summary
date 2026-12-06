@@ -1,0 +1,6 @@
+== L0 p=2 sdiag-a2: 37146 dofs (9282 Dirichlet), 880 cells | max RSS 0.931908 GB | wall 7:43.10
+  upwind order: 375 cycle breaks, 375 lagged faces, 0.00489624 of the coupling weight lagged (weighted cycle breaking)
+  cell-average beta_k ranges: [-0.987013, 0.988207] [1, 1] [-2.73185, 6.09111] [-4.1207, 4.12568]
+  transport sweep P = R^{-1} W^{-1} R^{-T}: 43 iterations, kappa ~ 42.7752, 16.9538 s (setup 11.5918 s)
+  top eigenvector of P S (Rayleigh quotient 22.528290): |x|^2 by dof class: field 3.14194e-12 t-face 0.00026974 ux-face 0.995981 uy-face 0.00374475 x-face 4.98139e-06
+done

@@ -1,0 +1,22 @@
+== L0 p=2 diagfit-a1: 140386 dofs (35802 Dirichlet), 880 cells | max RSS 2.98912 GB | wall 1:07:52
+  point Jacobi:       224 iterations, kappa ~ 856.791, 93.7885 s (setup 41.1704 s)
+  trace-block Jacobi: 217 iterations, kappa ~ 804.669, 90.8645 s (setup 33.8831 s)
+  fitted diagonal exact: 104584 values read
+  Jacobi with diagonal exact: 291 iterations to 1e-12, kappa ~ 990.951 (lambda in [0.00408325, 4.0463]), 114.779 s
+  fitted diagonal rank1-als: 104584 values read
+  Jacobi with diagonal rank1-als: 4181 iterations to 1e-12, kappa ~ 218474 (lambda in [0.0011149, 243.576]), 1710.27 s
+  fitted diagonal rank1-logadditive: 104584 values read
+  Jacobi with diagonal rank1-logadditive: 601 iterations to 1e-12, kappa ~ 4463.58 (lambda in [0.00608905, 27.179]), 228.933 s
+  fitted diagonal tt-rank2: 104584 values read
+  Jacobi with diagonal tt-rank2: 491 iterations to 1e-12, kappa ~ 3022.2 (lambda in [0.00293791, 8.87896]), 179.163 s
+  fitted diagonal tt-rank4: 104584 values read
+  Jacobi with diagonal tt-rank4: 297 iterations to 1e-12, kappa ~ 1081.42 (lambda in [0.00423139, 4.57592]), 103.629 s
+  fitted diagonal tt-tol0.1: 104584 values read
+  Jacobi with diagonal tt-tol0.1: 881 iterations to 1e-12, kappa ~ 13062.9 (lambda in [0.00116508, 15.2194]), 305.526 s
+  fitted diagonal tt-tol0.03: 104584 values read
+  Jacobi with diagonal tt-tol0.03: 427 iterations to 1e-12, kappa ~ 2179.43 (lambda in [0.0046913, 10.2244]), 157.71 s
+  fitted diagonal tt-tol0.01: 104584 values read
+  Jacobi with diagonal tt-tol0.01: 405 iterations to 1e-12, kappa ~ 1888.1 (lambda in [0.00396268, 7.48193]), 164.33 s
+  point Jacobi:       224 iterations, kappa ~ 856.791 (lambda in [0.00472262, 4.0463]), 93.7885 s (setup 41.1704 s)
+  trace-block Jacobi: 217 iterations, kappa ~ 804.669 (lambda in [0.00430601, 3.46491]), 90.8645 s (setup 33.8831 s)
+done

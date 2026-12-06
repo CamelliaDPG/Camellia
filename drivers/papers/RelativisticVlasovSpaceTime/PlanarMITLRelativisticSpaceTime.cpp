@@ -969,6 +969,8 @@ struct MatrixFreeSolveOptions
   bool weightedCycleBreaking = false; // lag the weakest couplings (|beta . n| / h_n) on cycles
   double mixedFaceTolerance = 0.01;   // the merged-block sweep: faces where beta . n changes sign by more than this * max|beta|
   double smootherMixedFaceTolerance = 0.0; // the sweep smoother: > 0 merges cells across mixed-sign faces (off by default)
+  double tolerance = 1e-10; // the check's PCG solves (one-level and multigrid): relative residual reduction
+  bool warmStart = false;   // the check's PCG solves start from the production solution (solved with the fields before their last update)
   MatrixFreeDPGTwoLevel::Options twoLevel;
 };
 
@@ -1136,6 +1138,36 @@ void checkMatrixFreeVlasovOperator(Teuchos::RCP<VlasovSpaceTimeFormulation> form
   auto t0 = now();
   op.dirichletRightHandSide(vlasovSolution->rhs(), dirichletIndices, dirichletValues, b);
   const double rhsTime = seconds(t0, now());
+  if (solveOptions.warmStart)
+  {
+    // warm start: x0 = the production solution, solved with the fields before their last update (as the previous
+    // substep's solution); every PCG below then solves S e = r0 = b - S x0 from e = 0, so the tolerance is a reduction of |r0|
+    vlasovSolution->initializeLHSVector(); // the global vector from the cell-local coefficients
+    MV x0(map, 1), Sx0(map, 1);
+    {
+      auto lhs = vlasovSolution->getLHSVector();
+      TEUCHOS_TEST_FOR_EXCEPTION(lhs->getLocalLength() != x0.getLocalLength(), std::invalid_argument,
+                                 "matrixFreeWarmStart: the solution's vector and the check's map differ");
+      x0.getVectorNonConst(0)->assign(*lhs->getVector(0));
+    }
+    op.apply(x0, Sx0);
+    const double bNorm = b.getVector(0)->norm2(), Sx0Norm = Sx0.getVector(0)->norm2();
+    b.update(-1.0, Sx0, 1.0);
+    double dirichletResidual2 = 0;
+    {
+      auto view = b.getLocalViewHost(Tpetra::Access::ReadOnly);
+      for (GlobalIndexType dof : dirichletIndices)
+      {
+        const double value = view(map->getLocalElement(dof), 0);
+        dirichletResidual2 += value * value;
+      }
+    }
+    if (rank == 0)
+      std::cout << "checkMatrixFreeOperator: warm start from the production solution: |b - S x0| / |b| = "
+                << b.getVector(0)->norm2() / bNorm << " (|b| = " << bNorm << ", |S x0| = " << Sx0Norm << ", on the Dirichlet rows "
+                << std::sqrt(dirichletResidual2) / bNorm << "; |x0| = " << x0.getVector(0)->norm2() << ")\n";
+  }
+  const double tolerance = solveOptions.tolerance;
   t0 = now();
   auto diagonal = Teuchos::rcp(new MV(map, 1));
   op.diagonal(*diagonal);
@@ -1246,10 +1278,10 @@ void checkMatrixFreeVlasovOperator(Teuchos::RCP<VlasovSpaceTimeFormulation> form
   if (solveOptions.oneLevel)
   {
     t0 = now();
-    point = conjugateGradient(op, &pointJacobi, b, uPoint, 1e-10, 20000);
+    point = conjugateGradient(op, &pointJacobi, b, uPoint, tolerance, 20000);
     pointTime = seconds(t0, now());
     t0 = now();
-    block = conjugateGradient(op, traceBlockJacobi.get(), b, uBlock, 1e-10, 20000);
+    block = conjugateGradient(op, traceBlockJacobi.get(), b, uBlock, tolerance, 20000);
     blockTime = seconds(t0, now());
   }
   if (solveOptions.multiplicativeSchwarz)
@@ -1456,13 +1488,13 @@ void checkMatrixFreeVlasovOperator(Teuchos::RCP<VlasovSpaceTimeFormulation> form
   if (!twoLevel.is_null())
   {
     t0 = now();
-    twoLevelResult = conjugateGradient(op, twoLevel->preconditioner().get(), b, uTwoLevel, 1e-10, 20000);
+    twoLevelResult = conjugateGradient(op, twoLevel->preconditioner().get(), b, uTwoLevel, tolerance, 20000);
     twoLevelTime = seconds(t0, now());
   }
   if (rank == 0)
   {
     std::cout << "checkMatrixFreeOperator: " << map->getGlobalNumElements() << " dofs (" << dirichletIndices.size() << " Dirichlet), "
-              << mesh->numActiveElements() << " cells; PCG to relative residual 1e-10 (right-hand side " << rhsTime << " s):\n";
+              << mesh->numActiveElements() << " cells; PCG to relative residual " << tolerance << (solveOptions.warmStart ? " of the warm start's residual" : "") << " (right-hand side " << rhsTime << " s):\n";
     if (solveOptions.oneLevel)
       std::cout << "  point Jacobi:       " << point.iterations << " iterations, kappa ~ " << point.conditionNumber()
               << " (lambda in [" << point.lambdaMin << ", " << point.lambdaMax << "]), " << pointTime << " s (setup " << pointSetupTime << " s)\n"
@@ -1531,13 +1563,19 @@ void checkMatrixFreeVlasovOperator(Teuchos::RCP<VlasovSpaceTimeFormulation> form
       const double setupTime = seconds(t0, now());
       MV u(map, 1);
       t0 = now();
-      ConjugateGradientResult result = conjugateGradient(op, mg->preconditioner().get(), b, u, 1e-10, 20000);
+      ConjugateGradientResult result = conjugateGradient(op, mg->preconditioner().get(), b, u, tolerance, 20000);
       const double time = seconds(t0, now());
       if (rank == 0)
         std::cout << "  multigrid variant " << entry << " (lambda_max " << mg->lambdaMax() << ", Chebyshev interval ["
                   << mg->lambdaMax() / variant.eigenRatio << ", " << mg->lambdaMax() << "], " << mg->coarseLevelCount() << " coarse level(s)): "
                   << result.iterations << " iterations, kappa ~ " << result.conditionNumber() << " (lambda in [" << result.lambdaMin
                   << ", " << result.lambdaMax << "]), " << time << " s (setup " << setupTime << " s)\n";
+      if (rank == 0)
+      {
+        std::cout << "    setup of " << entry << " (s):";
+        for (const auto &part : mg->setupTimes()) std::cout << " " << part.first << " " << part.second << ";";
+        std::cout << "\n";
+      }
       if (solveOptions.slowModeDiagnose)
       {
         // power iteration on the error propagator E = I - M^{-1} S: its dominant mode is the slowest error mode
@@ -2031,6 +2069,11 @@ int main(int argc, char *argv[])
                    "Component block sweep: the largest strongly connected component (cells) to factor densely");
     cmdp.setOption("matrixFreeSweepOnly", "noMatrixFreeSweepOnly", &matrixFreeSolveOptions.sweepOnly,
                    "With --matrixFreeMultiplicativeSchwarz: only the transport-sweep preconditioner");
+    cmdp.setOption("matrixFreeTolerance", &matrixFreeSolveOptions.tolerance,
+                   "--checkMatrixFreeOperator: relative residual reduction of the one-level and multigrid PCG solves (default 1e-10)");
+    cmdp.setOption("matrixFreeWarmStart", "matrixFreeColdStart", &matrixFreeSolveOptions.warmStart,
+                   "--checkMatrixFreeOperator: start the PCG solves from the production solution (solved with the fields before their "
+                   "last update, as a previous substep's solution) instead of zero; the tolerance is then a reduction of its residual");
     cmdp.setOption("matrixFreeCoarseGMG", "matrixFreeCoarseDirect", &matrixFreeSolveOptions.coarseGMG,
                    "Matrix-free multigrid: below the fine level, the conventional GMG on the lowest-order h-hierarchy (needs "
                    "--numUniformRefinements > 0), or an exact solve of the lowest order on the fine mesh");

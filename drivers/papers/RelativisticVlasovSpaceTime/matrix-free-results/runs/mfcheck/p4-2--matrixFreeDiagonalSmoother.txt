@@ -1,0 +1,94 @@
+Proximal Galerkin positivity enforcement: disabled
+Running relativistic planar MITL problem.
+A_min:              2.78273 [units]
+A_a:                2.97752 [units]
+J:                  1e+10 [A/m^2]
+gap voltage:        1e+06 [V]
+E scaling :         5.10999e+07
+potential scaling : 510999
+spatial scaling :   0.01
+n scaling :         2.82396e+17
+temporal scaling :  3.33564e-11
+velocity scaling :  2.99792e+08
+c scaled:           1
+computational domain width: 1
+physical domain width: 0.01
+initial time division: 0
+v_beam:   5.84552e+07 [m/s] (0.194986 c)
+uMin:     -9.96246 (-0.995 c)
+uMax:     9.96246 (0.995 c)
+uy range: [-9.96246, 9.96246]
+ux vertices (2 elements): -9.96246 0 9.96246
+uy vertices (2 elements): -9.96246 0 9.96246
+sigma:    0.0497003
+u0:       0.198801
+v0:       0.194986
+gamma0:   1.01957
+n0:       3708.44
+omega_p:  2.99792e+10
+Physical mesh has 32 elements.
+*******************************************************************
+*                     Starting Time Slab 0                        *
+*******************************************************************
+numVlasovDofs = 247296; setting useGeometricMultigrid to true.
+Note: using tensor-product polynomial orders in GMGOperator.  This is supported so long as no anisotropic refinements are done in the polynomial order.  A small upgrade to GMGOperator's lookup tables would be required to support anisotropic p-refinements.
+checkMatrixFreeOperator: 247296 dofs (39424 Dirichlet), 2048 cells; PCG to relative residual 1e-10 (right-hand side 96.2022 s):
+  two-level (Chebyshev degree 4, eigenvalue ratio 20, trace-block diagonal, lambda_max 3.33974; Galerkin coarse, 39936 coarse dofs, 3 coarse level(s) by GMG): 47 iterations, kappa ~ 25.1709 (lambda in [0.0397279, 0.999986]), 1296.51 s (setup 396.038 s: prolongation 64.4537 coarse operator 43.5528 coarse GMG hierarchy 22.4581 smoother diagonal 217.974 lambda_max 47.463)
+SharedScratchStorage avoided 114300 device allocations.
+
+***********************  FieldContainer allocation report ***********************
+42100300 Views/FieldContainers have been allocated.
+Total bytes allocated:                73159166608 (69770 MB)
+Net bytes allocated:                  0 (0 MB)
+Net bytes allocated, high water mark: 3688760 (3.51788 MB)
+
+**************************** "Device" allocation report ************************************
+** (These are allocations that really occurred on host, but would be on device for CUDA ) **
+43302055 Views/FieldContainers have been allocated.
+Total bytes allocated:                83606078092 (79733 MB)
+Net bytes allocated:                  10327552528 (9849.12 MB)
+Net bytes allocated, high water mark: 10327801540 (9849.36 MB)
+
+**************************** Total Device allocation report *****************************************
+** ( These are allocations that would be on device for CUDA, some of which were avoided on host  ) **
+** (Note that due to SharedScratchStorage, the actual numbers on CUDA may be substantially lower ) **
+43302055 Views/FieldContainers have been allocated.
+Total bytes allocated:                83606078092 (79733 MB)
+Net bytes allocated:                  10327552528 (9849.12 MB)
+Net bytes allocated, high water mark: 10327801540 (9849.36 MB)
+
+
+************************** Deep Copy Report ******************************
+** (Note: only counts calls to Kokkos::deep_copy() from FieldContainer) **
+device-to-host: 1944934 deep copies, 15957712368 bytes copied.
+host-to-device: 1011799 deep copies, 3259539776 bytes copied.
+
+These are the functions that were called that do not have their own device-path values() implementation:
+SqrtFunction (6400)
+PhysicalSolutionExtrusion (6144)
+MeshSkeletonCharacteristicFunction (512)
+HeavisideFunction (512)
+(missing class name) (512)
+	Command being timed: "timeout 7000 ./PlanarMITLRelativisticSpaceTime --numTimeSlabs=1 --maxSubsteps=1 --separableGraphTestNorm --L2WeightGraph=100 --L2WeightGraphTransportScale=1.6 --L2WeightGraphAccelerationBounds=1.8,0.65 --useSerendipityBasis --useFullTensorTestBasis --solutionOutputFrequency=0 --outputDir=/workspace/deps/runs/mfcheck --p=4 --xElements=2 --vElements=2 --tElements=1 --numUniformRefinements=2 --checkMatrixFreeOperator --matrixFreeCheckBeforeSolve --noMatrixFreeCheckAssembled --noMatrixFreeOneLevel --matrixFreeQuadratureEnrichment=0 --matrixFreeChebyshevDegree=4 --matrixFreeCoarseGMG --matrixFreeDiagonalSmoother"
+	User time (seconds): 2186.72
+	System time (seconds): 23.85
+	Percent of CPU this job got: 97%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 37:40.06
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 1197468
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 0
+	Minor (reclaiming a frame) page faults: 13486831
+	Voluntary context switches: 1113
+	Involuntary context switches: 3762
+	Swaps: 0
+	File system inputs: 0
+	File system outputs: 64
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0
